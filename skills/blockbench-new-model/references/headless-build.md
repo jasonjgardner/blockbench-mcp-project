@@ -32,7 +32,7 @@ If the tools are not connected, give the user the command above with their folde
   textures/               source PNGs (albedo, normal, MER) before they are embedded
   blender/<slug>.blend    the deliverable scene
   blender/scripts/        import_and_fix.py, assemble.py, lights_cameras.py
-  render/                 render.cmd, render_worker.py, preview/, frames/, logs/, <slug>.mp4
+  render/                 render.cmd, render_worker.py, check_frames.mjs, preview/, frames/, logs/, <slug>.mp4
 ```
 
 Keep every script that produced something. The `.blend` must be rebuildable by running `blender/scripts/*.py` in order.
@@ -48,6 +48,8 @@ Keep every script that produced something. The `.blend` must be rebuildable by r
 Share the `web_app` link each write tool returns with the user, so they can open the model in the Blockbench web app.
 
 For a subject that is a real object (a machine, vehicle, building, creature), run the `blockbench-physical-accuracy-reviewer` agent after blockout if the client has it; it checks mechanisms, scale and floating parts against the real thing.
+
+`bbmodel_validate` does not detect z-fighting. After blockout and after any later geometry pass, run the `blockbench-z-fighting-fixer` agent on each `.bbmodel` if the client has it; it finds faces that share a plane and overlap, fixes them, and verifies the result. Without the agent, run the modeling skill's `scripts/find_coplanar_faces.mjs <file> --poses` and fix what it lists before texturing.
 
 ## Parallel agents
 
@@ -68,3 +70,4 @@ Assemble when every asset passes: either import each `.bbmodel` into Blender sep
 - `bbmodel_validate` checks interpenetration with world-space boxes, so rotated cubes produce false positives; a cube exactly 0.2 units thick can trip the degenerate check through float error. Confirm visually before "fixing" them.
 - `place_mesh`-style primitives start with zero UVs; map large faces explicitly instead of trusting an automatic unwrap.
 - Keep element names unique. Duplicate names make later look-ups edit the wrong element.
+- Visible faces of different parts must not share a plane where they overlap, or they z-fight. End a part on the surface it meets, or set it back by a real step; do not size neighbouring parts to the same outer dimension. See [Avoid Z-Fighting](../../blockbench-modeling/SKILL.md#avoid-z-fighting).

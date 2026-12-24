@@ -1,0 +1,10 @@
+{
+  "name": "blockbench-mcp-project",
+  "private": true,
+  "scripts": {
+    "test": "bun test ./skills ./tests"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0"
+  }
+}

@@ -321,8 +321,8 @@ const myCodec = new Codec('my_codec', {
     
     parse(content, path) {
         // File content → model
-        let data = JSON.parse(content);
-        newProject(myFormat);
+        let data = typeof content === 'string' ? JSON.parse(content) : content;
+        // Codec.load sets up the project before calling parse.
         data.bones.forEach(b => {
             let group = new Group({ name: b.name, origin: b.pivot }).init();
             b.cubes.forEach(c => {
@@ -342,6 +342,9 @@ const myFormat = new ModelFormat('my_format', {
     bone_rig: true,
     animation_mode: true
 });
+
+myCodec.format = myFormat;
+// For manual imports, call myCodec.load(file.content, file) once per file.
 
 // Cleanup
 myFormat.delete();

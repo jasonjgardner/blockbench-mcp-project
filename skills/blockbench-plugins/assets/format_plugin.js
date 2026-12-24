@@ -88,7 +88,10 @@
                         for (const [key, face] of Object.entries(cube.faces)) {
                             faces[key] = {
                                 uv: [...face.uv],
-                                texture: face.texture
+                                rotation: face.rotation,
+                                texture: face.texture === null || face.texture === false
+                                    ? face.texture
+                                    : Texture.all.findIndex(texture => texture.uuid === face.texture)
                             };
                         }
                         return faces;
@@ -114,7 +117,10 @@
                                     element.to[2] - element.from[2]
                                 ],
                                 pivot: [...element.origin],
-                                rotation: [...element.rotation]
+                                rotation: [...element.rotation],
+                                inflate: element.inflate,
+                                uv: element.box_uv ? element.uv_offset : null,
+                                faces: !element.box_uv ? exportFaces(element) : null
                             });
                         } else if (element instanceof Group) {
                             exportGroup(element, null);
@@ -130,14 +136,14 @@
                 
                 // Import: File → Model
                 parse(content, path) {
-                    const data = JSON.parse(content);
+                    const data = typeof content === 'string' ? JSON.parse(content) : content;
                     
-                    // Create new project with this format
-                    newProject(myFormat);
+                    // Codec.load already selected the project and recorded its export path.
                     Project.name = data.model.name || pathToName(path);
                     
                     // Import textures
-                    const textureMap = {};
+                    const textureMap = Object.create(null);
+                    const missingTextures = new Set();
                     if (data.model.textures) {
                         data.model.textures.forEach(texData => {
                             const texture = new Texture({
@@ -206,7 +212,15 @@
                                         cube.box_uv = false;
                                         for (const [key, faceData] of Object.entries(cubeData.faces)) {
                                             cube.faces[key].uv = faceData.uv;
-                                            cube.faces[key].texture = faceData.texture;
+                                            cube.faces[key].rotation = faceData.rotation || 0;
+                                            const ref = faceData.texture;
+                                            // Only explicit null hides a face. Older grouped cubes can carry stale UUIDs.
+                                            if (ref === null || ref === false) {
+                                                cube.faces[key].texture = ref;
+                                            } else {
+                                                if (!textureMap[ref]) missingTextures.add(ref);
+                                                cube.faces[key].texture = textureMap[ref]?.uuid ?? false;
+                                            }
                                         }
                                     }
                                     
@@ -223,12 +237,9 @@
                     }
                     
                     Canvas.updateAll();
-                    Blockbench.showQuickMessage('Model imported successfully');
-                },
-                
-                // File writing (desktop only)
-                write(content, path) {
-                    fs.writeFileSync(path, content);
+                    Blockbench.showQuickMessage(missingTextures.size
+                        ? `Model imported with ${missingTextures.size} missing texture reference(s)`
+                        : 'Model imported successfully');
                 },
                 
                 // Optional: filename generation
@@ -262,6 +273,8 @@
                 codec: myCodec
             });
             
+            myCodec.format = myFormat;
+
             // === OPTIONAL: Manual import/export actions ===
             importAction = new Action('import_my_format', {
                 name: 'Import My Format',
@@ -273,7 +286,7 @@
                         type: 'My Model Format'
                     }, (files) => {
                         files.forEach(file => {
-                            myCodec.parse(file.content, file.path);
+                            myCodec.load(file.content, file);
                         });
                     });
                 }

@@ -1,7 +1,7 @@
 // height-map.wgsl — albedo luminance to height (self-contained, no imports).
 //
-// Height is read straight from the 8-bit albedo as stored (no sRGB linearisation):
-// pixel-art luminance steps are the relief the artist painted, and linearising them
+// Height is read straight from the 8-bit albedo as stored (no sRGB linearization):
+// pixel-art luminance steps are the relief the artist painted, and linearizing them
 // crushes the darks. `mode` picks BT.601 luma (default) or a plain channel average.
 // The albedo alpha is carried through in `.a` so the normal pass can treat
 // transparent atlas gutters as "outside the island".

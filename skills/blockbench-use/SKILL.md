@@ -5,7 +5,7 @@ description: "Load before Blockbench MCP calls that create, modify, or export co
 
 # Blockbench Use
 
-Load this skill before creating, modifying, or exporting Blockbench content. For capability questions, use [MCP overview](../blockbench-mcp-overview/SKILL.md); plugin development uses [blockbench-plugins](../blockbench-development/SKILL.md).
+Load this skill before creating, modifying, or exporting Blockbench content. For capability questions, use [MCP overview](../blockbench-mcp-overview/SKILL.md); plugin development uses [blockbench-plugins](../blockbench-plugins/SKILL.md).
 
 ## Discover and Route
 
@@ -25,7 +25,7 @@ Load this skill before creating, modifying, or exporting Blockbench content. For
 | Pivots, keyframes, timing, animation export | [Animation](../blockbench-animation/SKILL.md) |
 | Particle effects, VFX, locators, particle keyframes, Snowstorm/Bedrock particle files | [Particles](../blockbench-particles/SKILL.md), with [Animation](../blockbench-animation/SKILL.md) for the clip |
 | Normal/height/MER materials | [PBR materials](../blockbench-pbr-materials/SKILL.md) |
-| Normal, height or MER maps derived from an existing color texture | [Albedo to normal](../blockbench-albedo-to-normal/SKILL.md), then [PBR materials](../blockbench-pbr-materials/SKILL.md) to assign them |
+| Normal, height or MER maps derived from an existing color texture; surface noise, edge wear and AO maps | [Albedo to PBR](../blockbench-albedo-to-pbr/SKILL.md), then [PBR materials](../blockbench-pbr-materials/SKILL.md) to assign them |
 | Hytale formats, attachments, stretch, visibility | [Hytale](../blockbench-hytale/SKILL.md), then applicable shared domains |
 | Armature deformation, display slots, Bedrock material instances | [MCP overview](../blockbench-mcp-overview/SKILL.md) and live schemas |
 

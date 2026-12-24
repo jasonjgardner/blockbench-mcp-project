@@ -2,8 +2,8 @@
 //
 // 3x3 edge kernel (Sobel / Prewitt / Scharr) over the height texture's red channel.
 // `wrap` = 1 samples across the border (seamless tiles); 0 clamps to the edge
-// (atlases, non-tiling art). A neighbour whose alpha is below `alpha_threshold`
-// is treated as off-island and replaced by the centre height, so relief never
+// (atlases, non-tiling art). A neighbor whose alpha is below `alpha_threshold`
+// is treated as off-island and replaced by the center height, so relief never
 // bleeds across transparent UV gutters.
 //
 // Encoded green follows `convention`: 0 = DirectX (green-down, what Minecraft
@@ -16,7 +16,7 @@ struct NormalParams {
   operator_type: u32,   // 0 = sobel, 1 = prewitt, 2 = scharr
   wrap: u32,            // 0 = clamp, 1 = wrap
   convention: u32,      // 0 = directx, 1 = opengl
-  alpha_threshold: f32, // 0..1; neighbours below this are off-island
+  alpha_threshold: f32, // 0..1; neighbors below this are off-island
 }
 
 @group(0) @binding(0) var heightTex: texture_2d<f32>;
@@ -30,10 +30,10 @@ fn wrap_or_clamp(coord: vec2i, dims: vec2i) -> vec2i {
   return clamp(coord, vec2i(0), dims - vec2i(1));
 }
 
-/// Height at `coord`, or `centre` when that texel is off-island.
-fn tap(coord: vec2i, dims: vec2i, centre: f32) -> f32 {
+/// Height at `coord`, or `center` when that texel is off-island.
+fn tap(coord: vec2i, dims: vec2i, center: f32) -> f32 {
   let texel = textureLoad(heightTex, wrap_or_clamp(coord, dims), 0);
-  return select(centre, texel.r, texel.a >= params.alpha_threshold);
+  return select(center, texel.r, texel.a >= params.alpha_threshold);
 }
 
 @compute @workgroup_size(8, 8)
@@ -47,16 +47,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(normalTex, c, vec4f(0.5, 0.5, 1.0, 1.0));
     return;
   }
-  let centre = here.r;
+  let center = here.r;
 
-  let s00 = tap(c + vec2i(-1, -1), dims, centre);
-  let s01 = tap(c + vec2i( 0, -1), dims, centre);
-  let s02 = tap(c + vec2i( 1, -1), dims, centre);
-  let s10 = tap(c + vec2i(-1,  0), dims, centre);
-  let s12 = tap(c + vec2i( 1,  0), dims, centre);
-  let s20 = tap(c + vec2i(-1,  1), dims, centre);
-  let s21 = tap(c + vec2i( 0,  1), dims, centre);
-  let s22 = tap(c + vec2i( 1,  1), dims, centre);
+  let s00 = tap(c + vec2i(-1, -1), dims, center);
+  let s01 = tap(c + vec2i( 0, -1), dims, center);
+  let s02 = tap(c + vec2i( 1, -1), dims, center);
+  let s10 = tap(c + vec2i(-1,  0), dims, center);
+  let s12 = tap(c + vec2i( 1,  0), dims, center);
+  let s20 = tap(c + vec2i(-1,  1), dims, center);
+  let s21 = tap(c + vec2i( 0,  1), dims, center);
+  let s22 = tap(c + vec2i( 1,  1), dims, center);
 
   // (corner, edge) tap weights per operator.
   var corner = 1.0;

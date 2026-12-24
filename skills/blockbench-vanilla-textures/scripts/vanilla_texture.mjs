@@ -120,33 +120,82 @@ function resolveSpec(spec, indexes) {
   return { spec, kind: "path", atlas_keys: { [rest]: { path: stripTextures(rest), variants: 1 } } };
 }
 
+function validateTexturePath(relative) {
+  if (!relative || !/^[a-zA-Z0-9_./-]+$/.test(relative) || path.posix.isAbsolute(relative) ||
+      path.win32.isAbsolute(relative) || relative.split("/").includes("..")) {
+    throw new Error(`Invalid texture path: ${relative}`);
+  }
+}
+
+function writeTextureFile(relative, bytes) {
+  validateTexturePath(relative);
+  const root = path.resolve(outDir);
+  const file = path.resolve(root, relative);
+  const destination = path.relative(root, file);
+  if (!destination || destination.startsWith(`..${path.sep}`) || destination === ".." || path.isAbsolute(destination)) {
+    throw new Error(`Texture path escapes output directory: ${relative}`);
+  }
+  fs.mkdirSync(root, { recursive: true });
+  const realRoot = fs.realpathSync(root);
+  let directory = root;
+  for (const segment of path.dirname(destination).split(path.sep).filter(part => part && part !== ".")) {
+    directory = path.join(directory, segment);
+    if (!fs.existsSync(directory)) fs.mkdirSync(directory);
+    const parent = path.relative(realRoot, fs.realpathSync(directory));
+    if (parent.startsWith(`..${path.sep}`) || parent === ".." || path.isAbsolute(parent)) {
+      throw new Error(`Texture path escapes output directory: ${relative}`);
+    }
+  }
+  try {
+    if (fs.lstatSync(file).isSymbolicLink()) throw new Error(`Texture path is a symlink: ${relative}`);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0), 0o666);
+  try {
+    fs.writeFileSync(fd, bytes);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return file;
+}
+
 /** Download `relative` (no extension) as PNG, falling back to TGA. */
 async function downloadImage(relative) {
+  validateTexturePath(relative);
   for (const extension of IMAGE_EXTENSIONS) {
     const url = `${cdnBase}/textures/${relative}${extension}`;
     const bytes = await fetchBytes(url);
     if (!bytes) continue;
-    const file = path.join(outDir, `${relative}${extension}`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, bytes);
+    const file = writeTextureFile(`${relative}${extension}`, bytes);
     return { file: path.resolve(file), url, format: extension.slice(1), ...imageSize(bytes, extension) };
   }
   return undefined;
 }
 
-/** Download a texture_set.json and every image layer it names (colors given as values are skipped). */
-async function downloadTextureSet(relative) {
+/** Validate every referenced image before writing any files from this request. */
+async function readTextureSet(relative) {
+  validateTexturePath(relative);
   const url = `${cdnBase}/textures/${relative}.texture_set.json`;
   const bytes = await fetchBytes(url);
   if (!bytes) return undefined;
-  const file = path.join(outDir, `${relative}.texture_set.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, bytes);
   const layers = parseLenientJson(bytes.toString("utf8"))["minecraft:texture_set"] ?? {};
   const folder = path.posix.dirname(relative);
-  const imageLayers = Object.entries(layers).filter(([, value]) => typeof value === "string" && !value.startsWith("#"));
+  const imageLayers = [];
+  for (const [layer, name] of Object.entries(layers)) {
+    if (typeof name !== "string" || name.startsWith("#")) continue;
+    const image = `${folder}/${name}`;
+    validateTexturePath(image);
+    validateTexturePath(name);
+    imageLayers.push([layer, image]);
+  }
+  return { relative, bytes, imageLayers };
+}
+
+async function downloadTextureSet({ relative, bytes, imageLayers }) {
+  const file = writeTextureFile(`${relative}.texture_set.json`, bytes);
   const downloaded = await Promise.all(
-    imageLayers.map(async ([layer, name]) => [layer, await downloadImage(`${folder}/${name}`)])
+    imageLayers.map(async ([layer, image]) => [layer, await downloadImage(image)])
   );
   return { file: path.resolve(file), layers: Object.fromEntries(downloaded.map(([layer, image]) => [layer, image?.file ?? null])) };
 }
@@ -169,23 +218,42 @@ async function runFetch(indexes) {
   const requests = specs.map(spec => resolveSpec(spec, indexes));
   const atlasEntries = requests.flatMap(request => Object.values(request.atlas_keys).filter(Boolean));
   const unique = [...new Map(atlasEntries.map(entry => [entry.path, entry])).values()];
-  const textures = await Promise.all(unique.map(async entry => {
+  unique.forEach(entry => validateTexturePath(entry.path));
+  const sets = flag("pbr") ? await Promise.all(unique.map(entry => readTextureSet(entry.path))) : [];
+  const textures = await Promise.all(unique.map(async (entry, index) => {
     const image = await downloadImage(entry.path);
     if (!image) return { texture: entry.path, error: "not found as .png or .tga" };
     const described = describeTexture(entry.path, image, indexes.flipbooks, entry.atlas_tint);
-    const textureSet = flag("pbr") ? await downloadTextureSet(entry.path) : undefined;
+    const textureSet = sets[index] && await downloadTextureSet(sets[index]);
     return { ...described, variants: entry.variants, texture_set: textureSet };
   }));
   const manifest = { source: `https://github.com/${REPO}`, ref, license: LICENSE, requests, textures };
-  fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, "vanilla_manifest.json"), JSON.stringify(manifest, null, 2));
+  writeTextureFile("vanilla_manifest.json", JSON.stringify(manifest, null, 2));
   return manifest;
+}
+
+function readTreeCache(cacheFile) {
+  const cached = fs.lstatSync(cacheFile, { throwIfNoEntry: false });
+  if (!cached) return;
+  if (!cached.isFile()) throw new Error("Tree cache must be a regular file.");
+  const fd = fs.openSync(cacheFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fs.fstatSync(fd);
+    if (opened.dev !== cached.dev || opened.ino !== cached.ino) throw new Error("Tree cache changed while opening.");
+    const paths = JSON.parse(fs.readFileSync(fd, "utf8"));
+    if (Array.isArray(paths) && paths.every(item => typeof item === "string")) return paths;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 async function loadTree() {
   const cacheDir = outDir ?? os.tmpdir();
   const cacheFile = path.join(cacheDir, `bedrock-samples-tree-${ref.replace(/[^\w.-]/g, "_")}.json`);
-  if (fs.existsSync(cacheFile)) return JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  const cached = readTreeCache(cacheFile);
+  if (cached) return cached;
   const response = await fetch(`https://api.github.com/repos/${REPO}/git/trees/${ref}?recursive=1`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "blockbench-vanilla-textures" },
   });
@@ -195,7 +263,24 @@ async function loadTree() {
     .filter(file => file.startsWith("resource_pack/textures/") && /\.(png|tga)$/.test(file) && !/_(mers|mer|normal|heightmap)\.tga$/.test(file))
     .map(file => file.replace("resource_pack/textures/", ""));
   fs.mkdirSync(cacheDir, { recursive: true });
-  fs.writeFileSync(cacheFile, JSON.stringify(paths));
+  const staging = fs.mkdtempSync(path.join(cacheDir, ".bedrock-tree-"));
+  const temporary = path.join(staging, "tree.json");
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(paths), { flag: "wx" });
+    try {
+      // A hard link publishes complete bytes without replacing a concurrent winner.
+      fs.linkSync(temporary, cacheFile);
+    } catch (error) {
+      // Some Windows volumes and sandboxes also prohibit hard links.
+      if (!["EEXIST", "EPERM", "ENOTSUP", "ENOSYS"].includes(error.code)) throw error;
+      const winner = readTreeCache(cacheFile);
+      if (winner) return winner;
+      // Rename publishes complete bytes and can also repair an old partial file.
+      fs.renameSync(temporary, cacheFile);
+    }
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
   return paths;
 }
 

@@ -1,2 +1,4 @@
 assets/
 __pycache__/
+!skills/*/assets/
+node_modules/

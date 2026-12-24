@@ -11,11 +11,11 @@
  *   file       an existing grayscale height PNG (`--height-file`)
  *
  * The height is shaped on the CPU (depth flatten / high-pass / normalize / seam
- * heal, density softening, levels), quantised to 8 bits, written as
+ * heal, density softening, levels), quantized to 8 bits, written as
  * `<name>_height.png`, then turned into `<name>_normal.png` by
  * shaders/normal-map.wgsl. shaders/mer-map.wgsl then infers a packed MER
  * (`<name>_mer.png`: R metalness, G emissive, B roughness) from the albedo, the
- * height and the normal's curvature; uniform values and per-colour palette
+ * height and the normal's curvature; uniform values and per-color palette
  * overrides are applied on the CPU. A validation report is printed as JSON.
  *
  * Dependencies: vgpu (pulls the `webgpu` Dawn binding), pngjs. Optional:
@@ -27,7 +27,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { PNG } from "pngjs";
-import { compute, init, texture } from "vgpu/node";
+import { guardOutputs } from "./surface_detail.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const OPERATORS = { sobel: 0, prewitt: 1, scharr: 2 };
@@ -73,6 +73,7 @@ const { values: opts, positionals } = parseArgs({
     wrap: { type: "boolean", default: false },
     "alpha-threshold": { type: "string", default: "8" },
     "no-height": { type: "boolean", default: false },
+    "material-folder": { type: "string" },
     "no-mer": { type: "boolean", default: false },
     metal: { type: "string", default: "auto" },
     emissive: { type: "string", default: "auto" },
@@ -99,7 +100,7 @@ const { values: opts, positionals } = parseArgs({
 
 if (opts.help || positionals.length !== 1) {
   console.error(`usage: node albedo_to_normal.mjs <albedo.png> [--out DIR] [--name NAME]
-  --height-source luminance|depth|file   --height-file PATH
+  --height-source luminance|depth|file   --height-file PATH   --material-folder DIR
   --luma bt601|average   --invert-height
   --depth-model small|base|large   --depth-device cpu|webgpu   --depth-dtype fp32|fp16|q8
   --flatten 0..1 (depth default 1)   --high-pass TEXELS   --normalize|--no-normalize
@@ -111,8 +112,8 @@ if (opts.help || positionals.length !== 1) {
        --metal-brightness 0.6 --metal-saturation 0.15 --gold-hue 0.11,0.17 --copper-hue 0.03,0.10 --no-metal-clean
        --rough-weights VAR,EDGE,SAT   --rough-curvature W   --rough-height -1..1   --rough-scale F --rough-bias F
        --emissive-brightness 0.8 --emissive-saturation 0.5 --emissive-overbright 1 --emissive-softness 0..1
-       --palette "#RRGGBB=m,e,r;#RRGGBB=-,-,0.9"   (per-colour overrides; '-' keeps the inferred value)`);
-  process.exit(positionals.length === 1 ? 0 : 2);
+       --palette "#RRGGBB=m,e,r;#RRGGBB=-,-,0.9"   (per-color overrides; '-' keeps the inferred value)`);
+  process.exit(opts.help ? 0 : 2);
 }
 
 const num = (value, fallback) => {
@@ -159,20 +160,20 @@ const grayToRgba = (field, alpha) => {
 };
 
 // ---------------------------------------------------------------------------
-// Height shaping (pure CPU, mirrors the Python script)
+// Height shaping (pure CPU)
 // ---------------------------------------------------------------------------
 
 const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
 const wrapIndex = (value, size) => ((value % size) + size) % size;
 
-/** Integer nearest-neighbour factor lifting the short side to DEPTH_MIN_INPUT. */
+/** Integer nearest-neighbor factor lifting the short side to DEPTH_MIN_INPUT. */
 const depthUpscaleFactor = (width, height) => {
   const needed = Math.ceil(DEPTH_MIN_INPUT / Math.min(width, height));
   const cap = Math.floor(DEPTH_MAX_INPUT / Math.max(width, height));
   return Math.max(1, Math.min(needed, cap));
 };
 
-/** Nearest-neighbour RGBA upscale by an integer factor. */
+/** Nearest-neighbor RGBA upscale by an integer factor. */
 const nnUpscaleRgba = (rgba, width, height, factor) => {
   const outW = width * factor;
   const out = new Uint8ClampedArray(outW * height * factor * 4);
@@ -224,7 +225,7 @@ const sharpen = (field, width, height, amount) => {
   return field.map((value, i) => clamp(value + amount * (value - blurred[i]), 0, 1));
 };
 
-/** Least-squares plane slopes over centred pixel coordinates. */
+/** Least-squares plane slopes over centered pixel coordinates. */
 const fitPlane = (field, width, height) => {
   const cx = (width - 1) / 2;
   const cy = (height - 1) / 2;
@@ -306,7 +307,7 @@ const smoothstep = (t) => {
   return c * c * (3 - 2 * c);
 };
 
-/** Wrap-and-heal seam blend: shift by half a tile and blend the original back over the centre seam. */
+/** Wrap-and-heal seam blend: shift by half a tile and blend the original back over the center seam. */
 const sealOffset = (field, width, height, amount) => {
   const halfW = width >> 1;
   const halfH = height >> 1;
@@ -402,7 +403,7 @@ const loadHeightFile = (path, width, height) => {
 };
 
 // ---------------------------------------------------------------------------
-// MER overrides (CPU): uniform channel values and per-colour palette entries
+// MER overrides (CPU): uniform channel values and per-color palette entries
 // ---------------------------------------------------------------------------
 
 /** `auto` → null, otherwise a 0..1 uniform value for the channel. */
@@ -432,7 +433,7 @@ const parsePalette = (text) =>
       return { rgb, values };
     });
 
-/** Uniform channel values, then exact-colour palette overrides, on inferred MER bytes. */
+/** Uniform channel values, then exact-color palette overrides, on inferred MER bytes. */
 const applyMerOverrides = (mer, rgba, alpha, threshold, uniforms, palette) => {
   const out = Uint8Array.from(mer);
   const lookup = new Map(palette.map(({ rgb, values }) => [rgb.join(","), values]));
@@ -508,7 +509,7 @@ const luminanceHeightGpu = async (gpu, rgba, width, height) => {
   return Float32Array.from({ length: width * height }, (_, i) => bytes[i * 4] / 255);
 };
 
-/** Run normal-map.wgsl over the quantised height (+ alpha mask); returns RGBA bytes. */
+/** Run normal-map.wgsl over the quantized height (+ alpha mask); returns RGBA bytes. */
 const normalFromHeightGpu = async (gpu, heightRgba, width, height) => {
   const heightTex = uploadTexture(gpu, width, height, heightRgba, ["texture_binding", "copy_dst"]);
   const normalTex = texture(gpu, { kind: "2d", size: [width, height], format: "rgba8unorm", usage: ["storage_binding", "copy_src"] });
@@ -635,7 +636,25 @@ const albedoPath = resolve(positionals[0]);
 if (!existsSync(albedoPath)) fail(`albedo not found: ${albedoPath}`);
 const { width, height, rgba } = readPng(albedoPath);
 const outDir = resolve(opts.out ?? dirname(albedoPath));
+const materialFolder = opts["material-folder"] ? resolve(opts["material-folder"]) : null;
 const name = opts.name ?? basename(albedoPath, extname(albedoPath));
+const heightPath = opts["no-height"] ? null : join(outDir, `${name}_height.png`);
+const normalPath = join(outDir, `${name}_normal.png`);
+const merPath = opts["no-mer"] ? null : join(outDir, `${name}_mer.png`);
+const materialPath = label => join(materialFolder, `${label}.png`);
+const colorPath = materialFolder && materialPath("albedo");
+const copyColor = colorPath && colorPath !== albedoPath;
+const channels = materialFolder && merPath ? ["metallic", "emissive", "roughness"].map(materialPath) : [];
+// Check the complete write set before creating folders, starting the GPU or changing any files.
+const outputs = [heightPath, normalPath, merPath].filter(Boolean);
+if (copyColor) outputs.push(colorPath);
+if (materialFolder) outputs.push(materialPath("height"), materialPath("normal"), ...channels);
+try {
+  guardOutputs(outputs, [albedoPath, opts["height-file"]]);
+} catch (error) {
+  fail(error.message);
+}
+const { compute, init, texture } = await import("vgpu/node");
 mkdirSync(outDir, { recursive: true });
 
 const alpha = Uint8Array.from({ length: width * height }, (_, i) => rgba[i * 4 + 3]);
@@ -669,23 +688,33 @@ try {
   if (black !== 0 || white !== 1 || gamma !== 1) field = applyLevels(field, black, white, gamma);
 
   const heightRgba = grayToRgba(field, alpha);
-  const heightPath = join(outDir, `${name}_height.png`);
-  if (!opts["no-height"]) writePng(heightPath, width, height, grayToRgba(field));
+  if (heightPath) writePng(heightPath, width, height, grayToRgba(field));
 
   const normalRgba = await normalFromHeightGpu(gpu, heightRgba, width, height);
-  const normalPath = join(outDir, `${name}_normal.png`);
   writePng(normalPath, width, height, normalRgba);
+  if (materialFolder) {
+    mkdirSync(materialFolder, { recursive: true });
+    if (copyColor) writePng(colorPath, width, height, rgba);
+    writePng(materialPath("height"), width, height, grayToRgba(field));
+    writePng(materialPath("normal"), width, height, normalRgba);
+  }
 
-  let merPath = null;
   let merReport = null;
-  if (!opts["no-mer"]) {
+  if (merPath) {
     const threshold = clamp(num(opts["alpha-threshold"], 8), 0, 255);
     const uniforms = [uniformChannel(opts.metal, "metal"), uniformChannel(opts.emissive, "emissive"), uniformChannel(opts.roughness, "roughness")];
     const palette = parsePalette(opts.palette);
     const inferred = await merFromMapsGpu(gpu, rgba, heightRgba, normalRgba, width, height);
     const { bytes: merRgba, overridden } = applyMerOverrides(inferred, rgba, alpha, threshold, uniforms, palette);
-    merPath = join(outDir, `${name}_mer.png`);
     writePng(merPath, width, height, merRgba);
+    // Split the final packed bytes so palette and uniform overrides carry through.
+    for (const [channel, path] of channels.entries()) {
+      const data = Buffer.alloc(width * height);
+      for (let i = 0; i < data.length; i++) data[i] = merRgba[4 * i + channel];
+      writeFileSync(path, PNG.sync.write(
+        { width, height, data }, { inputColorType: 0, colorType: 0, inputHasAlpha: false },
+      ));
+    }
     merReport = {
       ...merStats(merRgba, alpha, threshold),
       paletteEntries: palette.length,
@@ -702,9 +731,10 @@ try {
         adapter: gpu.adapter,
         heightSource: source,
         depth: depthInfo,
-        height: opts["no-height"] ? null : heightPath,
+        height: heightPath,
         normal: normalPath,
         mer: merPath,
+        materialFolder,
         settings: {
           operator: opts.operator,
           strength: num(opts.strength, 0.5),

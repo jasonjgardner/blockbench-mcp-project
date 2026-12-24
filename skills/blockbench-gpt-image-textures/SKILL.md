@@ -99,10 +99,18 @@ Use `--width/--height` from `layout.json` `image_size`. `--background transparen
 
 ### 5. Downscale to the atlas
 
-Skip this step when `texel_scale` is 1. Otherwise sample the centre of each texel block with nearest-neighbour and snap alpha for pixel art:
+Skip this step when `texel_scale` is 1. The resize helper accepts PNG input. Run `npm install pngjs` in the directory containing `resize_to_atlas.mjs` or one of its parent directories. You can also copy the script into a project that already has `pngjs` installed.
+
+For JPEG or WebP results, first convert the selected file to a new PNG with ImageMagick. Use the actual input filename, including its extension. PNG32 preserves WebP transparency.
 
 ```bash
-python scripts/resize_to_atlas.py output/alpaca_<ts>.png output/alpaca_64.png --width 64 --height 64 --alpha-threshold 128
+magick output/alpaca.webp PNG32:output/alpaca.png
+```
+
+For pixel art, sample the centre of each texel block with nearest-neighbour and snap alpha.
+
+```bash
+node scripts/resize_to_atlas.mjs output/alpaca.png output/alpaca_64.png --width 64 --height 64 --alpha-threshold 128
 ```
 
 Use `--sample average` for painterly high-resolution atlases, and `--crop X Y W H` to cut a padded canvas back to the atlas aspect first.
@@ -120,7 +128,7 @@ In formats with `per_texture_uv_size`, pass `uv_width`/`uv_height` to `create_te
 
 When generated boundaries drift, repaint or extend the material to fit the planned UV footprint. Avoid independently fitting each face's UV rectangle to the generated content bounds: that can alter both aspect ratio and density. If UV edits are necessary, preserve proportions and intended density, update corresponding PBR regions, and repeat the scale checks. Fix small image errors with the texturing skill's paint tools. For larger errors, iterate through the `/edit` endpoint with the previous output URL and a prompt naming only the regions to change.
 
-Once the color atlas is final, derive its normal, height and MER maps with [albedo to normal](../blockbench-albedo-to-normal/SKILL.md) rather than generating PBR channels with the image model; run it on the downscaled atlas so the maps share the texel grid.
+Once the color atlas is final, derive its normal, height and MER maps with [albedo to PBR](../blockbench-albedo-to-pbr/SKILL.md) rather than generating PBR channels with the image model; run it on the downscaled atlas so the maps share the texel grid.
 
 ## What to expect
 
@@ -133,8 +141,8 @@ Once the color atlas is final, derive its normal, height and MER maps with [albe
 
 ## Resources
 
-- [references/fal-api.md](references/fal-api.md): endpoints, parameters, sizes, pricing, transparency, curl/Node/Python recipes, edit endpoint.
+- [references/fal-api.md](references/fal-api.md): endpoints, parameters, sizes, pricing, transparency, curl/Node recipes, edit endpoint.
 - [references/uv-layout-prompting.md](references/uv-layout-prompting.md): prompt template, how to describe box-UV nets, per-face rectangles and mesh islands, worked examples for Bedrock entity, Java block and Generic Model targets.
 - `scripts/uv_layout_prompt.mjs`: inspection JSON to canvas size and pixel regions.
 - `scripts/fal_gpt_image.mjs`: call Flare or Sunburst (text-to-image or edit), save results.
-- `scripts/resize_to_atlas.py`: nearest-neighbour or box downscale to atlas size, optional crop and alpha snap (needs Pillow).
+- `scripts/resize_to_atlas.mjs` downsamples PNGs with nearest-neighbour or box sampling, optional crop and alpha snap. See step 5 for dependencies and format conversion.

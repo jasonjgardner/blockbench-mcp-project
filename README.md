@@ -83,7 +83,7 @@ Requirements and gotchas:
 
 ## Skills
 
-The [`skills/`](./skills) directory ships a set of Agent Skills that teach Claude (or any compatible client) how to drive the Blockbench MCP server productively. See [skills/README.md](./skills/README.md) for the full index.
+This repository publishes the [Blockbench skills on skills.sh](https://www.skills.sh/jasonjgardner/blockbench-mcp-project). The [MCP plugin](https://github.com/jasonjgardner/blockbench-mcp-plugin) can serve the same files from a pinned revision. See the [skill index](./skills/README.md) for setup and dependencies.
 
 | Skill | Purpose |
 |-------|---------|
@@ -96,23 +96,17 @@ The [`skills/`](./skills) directory ships a set of Agent Skills that teach Claud
 | [`blockbench-animation`](./skills/blockbench-animation) | Create animations, keyframes, bone rigs, and animation curves. |
 | [`blockbench-hytale`](./skills/blockbench-hytale) | Hytale-specific models and animations (attachments, shading modes, quads, visibility keyframes). Requires the Hytale Blockbench plugin. |
 | [`blockbench-gpt-image-textures`](./skills/blockbench-gpt-image-textures) | AI-generate textures with GPT Image 2.5 (Flare / Sunburst) on fal.ai, with the model's UV layout written into the prompt. Requires a `FAL_KEY`. |
-| [`blockbench-flipbook-textures`](./skills/blockbench-flipbook-textures) | Generate animated texture sheets with the GPT Image 2.5 texture skill, convert them to vertical flipbook PNGs with Pillow, and configure Blockbench/Minecraft playback. |
-| [`blockbench-albedo-to-normal`](./skills/blockbench-albedo-to-normal) | Derive height, normal and packed MER (metalness / emissive / roughness) maps from a color texture with PyPBR (Python) or vgpu + Dawn WebGPU (Node.js), optionally estimating height with Depth Anything V2. Use after `blockbench-gpt-image-textures` or hand painting. |
-| [`blockbench-development`](./skills/blockbench-development) | Build Blockbench plugins/extensions themselves — actions, dialogs, panels, menus, custom formats and codecs. |
+| [`blockbench-flipbook-textures`](./skills/blockbench-flipbook-textures) | Generate animated texture sheets with the GPT Image 2.5 texture skill, convert them to vertical flipbook PNGs with Node.js, and configure Blockbench/Minecraft playback. |
+| [`blockbench-albedo-to-pbr`](./skills/blockbench-albedo-to-pbr) | Derive height, normal and packed MER (metalness / emissive / roughness) maps from a color texture with vgpu and Dawn WebGPU in Node.js, optionally estimating height with Depth Anything V2. Use after `blockbench-gpt-image-textures` or hand painting. |
+| [`blockbench-particles`](./skills/blockbench-particles) | Author and deliver particle effects for animated models. |
+| [`blockbench-vanilla-textures`](./skills/blockbench-vanilla-textures) | Resolve and tint Minecraft textures and prepare animated blocks. |
+| [`blockbench-substance`](./skills/blockbench-substance) | Render and pack maps with Substance 3D and automate Painter workflows. |
+| [`blockbench-plugins`](./skills/blockbench-plugins) | Build Blockbench plugins/extensions themselves — actions, dialogs, panels, menus, custom formats and codecs. |
 
 ### Install
 
 ```bash
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-use
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-mcp-overview
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-new-model
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-modeling
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-texturing
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-pbr-materials
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-animation
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-hytale
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-gpt-image-textures
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-flipbook-textures
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-albedo-to-normal
-npx skills add https://github.com/jasonjgardner/blockbench-mcp-project --skill blockbench-development
+npx skills add jasonjgardner/blockbench-mcp-project
 ```
+
+To install individual skills, follow the [per-skill instructions](./skills/README.md#install).
