@@ -214,7 +214,7 @@ function cubeLocalFaces(cube) {
   const inflate = Number(cube.inflate ?? 0);
   const stretch = vec3(cube.stretch, [1, 1, 1]);
   const half = [0, 1, 2].map(axis => (to[axis] - from[axis]) / 2);
-  const reach = [0, 1, 2].map(axis => Math.abs((half[axis] + inflate) * stretch[axis]));
+  const reach = [0, 1, 2].map(axis => (half[axis] + inflate) * stretch[axis]);
   const lo = [0, 1, 2].map(axis => from[axis] + half[axis] - reach[axis]);
   const hi = [0, 1, 2].map(axis => from[axis] + half[axis] + reach[axis]);
   // With a face switched off the cube is an open box: the backs of its other faces show through the hole.
@@ -226,9 +226,9 @@ function cubeLocalFaces(cube) {
     const corner = (a, b) => [0, 1, 2].map(other => (other === axis ? plane : other === u ? a : b));
     // Counter-clockwise seen from outside, so the first two edges cross to the outward normal.
     const loop = [corner(lo[u], lo[v]), corner(hi[u], lo[v]), corner(hi[u], hi[v]), corner(lo[u], hi[v])];
-    const outward = [0, 1, 2].map(other => (other === axis ? sign : 0));
+    const outward = [0, 1, 2].map(other => (other === axis ? sign * (reach[axis] < 0 ? -1 : 1) : 0));
     const points = dot(cross(sub(loop[1], loop[0]), sub(loop[3], loop[0])), outward) < 0 ? loop.toReversed() : loop;
-    return [{ face: name, points, thickness: hi[axis] - lo[axis], open }];
+    return [{ face: name, points, thickness: Math.abs(hi[axis] - lo[axis]), open }];
   });
 }
 
@@ -591,9 +591,11 @@ function describeElement(index, item) {
 function describePair(index, pair) {
   const { a, b, faces } = pair;
   const sameBox = [0, 1, 2].every(axis => Math.abs(a.box.min[axis] - b.box.min[axis]) < 1e-6 && Math.abs(a.box.max[axis] - b.box.max[axis]) < 1e-6);
+  const sameGeometry = sameBox && a.faces.length === b.faces.length && a.faces.every(face => b.faces.some(other =>
+    face.points.length === other.points.length && face.points.every(point => other.points.some(match => length(sub(point, match)) < 1e-6))));
   return {
     kind: faces.some(face => face.kind === "coplanar") ? "coplanar" : "near",
-    duplicate: a !== b && sameBox && isCube(a.element) && isCube(b.element),
+    duplicate: a !== b && sameGeometry && isCube(a.element) && isCube(b.element),
     same_element: a === b,
     area: roundSig(faces.reduce((sum, face) => sum + face.area, 0)),
     a: describeElement(index, a),

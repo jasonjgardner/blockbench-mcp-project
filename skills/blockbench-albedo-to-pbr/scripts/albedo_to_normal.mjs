@@ -678,6 +678,17 @@ try {
   const normalPath = join(outDir, `${name}_normal.png`);
   writePng(normalPath, width, height, normalRgba);
   if (materialFolder) {
+    const { statSync } = await import("node:fs");
+    const input = statSync(albedoPath);
+    const labels = ["albedo", "height", "normal", ...(!opts["no-mer"] ? ["metallic", "emissive", "roughness"] : [])];
+    for (const label of labels) {
+      const destination = join(materialFolder, `${label}.png`);
+      if (label === "albedo" && destination === albedoPath) continue;
+      const existing = statSync(destination, { throwIfNoEntry: false });
+      if (existing && existing.dev === input.dev && existing.ino === input.ino) {
+        fail(`Material output would overwrite the input albedo: ${destination}`);
+      }
+    }
     mkdirSync(materialFolder, { recursive: true });
     const colorPath = join(materialFolder, "albedo.png");
     if (colorPath !== albedoPath) writePng(colorPath, width, height, rgba);
