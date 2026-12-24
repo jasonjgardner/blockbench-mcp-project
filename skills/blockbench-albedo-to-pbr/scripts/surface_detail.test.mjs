@@ -81,7 +81,7 @@ const maps = {
   albedo: fixture("albedo", x => [120, 120, 120, x < 4 ? 0 : 255]),
   mer: fixture("mer", () => [0, 0, 128], 2),
 };
-/** Just inside the plateau's left edge, just outside it, and its flat centre. */
+/** Just inside the plateau's left edge, just outside it, and its flat center. */
 const RIM = [[8, 16], [7, 16], [16, 16]];
 
 test("noise is deterministic per seed and tiles across both borders", () => {
@@ -114,10 +114,10 @@ test("every noise type writes a full-size image and drops aliasing octaves", () 
 test("height curvature is convex on the plateau rim, concave at its foot, flat inside", () => {
   const out = join(workspace, "curv_height.png");
   const report = run("curvature", "--height", maps.height, "--out", out);
-  const [inside, outside, centre] = inspect(out, RIM).points.map(point => point[0]);
+  const [inside, outside, center] = inspect(out, RIM).points.map(point => point[0]);
   expect(inside).toBeGreaterThan(200);
   expect(outside).toBeLessThan(56);
-  expect(centre).toBe(128);
+  expect(center).toBe(128);
   expect(report.convexPct).toBeGreaterThan(0);
   expect(report.concavePct).toBeGreaterThan(0);
 });
@@ -156,22 +156,22 @@ test("wear edits only worn island texels and switches metalness", () => {
   expect(report.edgePct).toBeGreaterThan(0);
   expect(report.edgePct).toBeLessThan(0.2);
 
-  const [edge, centre, gutter] = inspect(report.masks.edge, [[8, 16], [16, 16], [2, 8]]).points.map(point => point[0]);
-  expect([edge, centre, gutter]).toEqual([255, 0, 0]);
+  const [edge, center, gutter] = inspect(report.masks.edge, [[8, 16], [16, 16], [2, 8]]).points.map(point => point[0]);
+  expect([edge, center, gutter]).toEqual([255, 0, 0]);
 
-  const [merEdge, merFoot, merCentre] = inspect(report.outputs.mer, RIM).points;
+  const [merEdge, merFoot, merCenter] = inspect(report.outputs.mer, RIM).points;
   expect(merEdge.slice(0, 3)).toEqual([255, 0, 51]);
   expect(merFoot.slice(0, 3)).toEqual([0, 0, 255]);
-  expect(merCentre.slice(0, 3)).toEqual([0, 0, 128]);
+  expect(merCenter.slice(0, 3)).toEqual([0, 0, 128]);
 
-  const [albedoEdge, albedoCentre, albedoGutter] = inspect(report.outputs.albedo, [[8, 16], [16, 16], [2, 16]]).points;
+  const [albedoEdge, albedoCenter, albedoGutter] = inspect(report.outputs.albedo, [[8, 16], [16, 16], [2, 16]]).points;
   expect(albedoEdge).toEqual([255, 0, 0, 255]);
-  expect(albedoCentre).toEqual([120, 120, 120, 255]);
+  expect(albedoCenter).toEqual([120, 120, 120, 255]);
   expect(albedoGutter[3]).toBe(0);
 
-  const [heightEdge, heightCentre] = inspect(report.outputs.height, [[8, 16], [16, 16]]).points.map(point => point[0]);
+  const [heightEdge, heightCenter] = inspect(report.outputs.height, [[8, 16], [16, 16]]).points.map(point => point[0]);
   expect(heightEdge).toBe(149);
-  expect(heightCentre).toBe(200);
+  expect(heightCenter).toBe(200);
 });
 
 test("wear leaves off-island texels out of the masks", () => {

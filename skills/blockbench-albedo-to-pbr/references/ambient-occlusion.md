@@ -27,9 +27,9 @@ AO should only dim ambient light. Renderers with an AO slot do that; baked into 
 
 | Target | AO slot | Do |
 |---|---|---|
-| Bedrock RTX, Vibrant Visuals (texture set: colour, MER, normal or heightmap) | none | Multiply into the albedo at 0.2–0.4, add 0.1–0.2 roughness, and use the occlusion mask for dirt. RTX traces real occlusion, so stay at the low end there. |
-| Bedrock Classic, vanilla Java | none, colour only | The albedo carries all form: `--albedo-strength` 0.5–0.8. |
-| glTF, Blender, game engines | occlusion texture, red channel of ORM | `--orm`. Leave the albedo clean (`--albedo-strength 0`). Import as non-colour data. |
+| Bedrock RTX, Vibrant Visuals (texture set: color, MER, normal or heightmap) | none | Multiply into the albedo at 0.2–0.4, add 0.1–0.2 roughness, and use the occlusion mask for dirt. RTX traces real occlusion, so stay at the low end there. |
+| Bedrock Classic, vanilla Java | none, color only | The albedo carries all form: `--albedo-strength` 0.5–0.8. |
+| glTF, Blender, game engines | occlusion texture, red channel of ORM | `--orm`. Leave the albedo clean (`--albedo-strength 0`). Import as non-color data. |
 | LabPBR shader packs (Java) | blue channel of `_n` | `--normal` writes `<name>_n.png`: red and green normal (DirectX), blue AO, alpha height. |
 | Blockbench preview | none | AO shows only once it is in the albedo. |
 
@@ -79,9 +79,9 @@ The model is read in its rest pose. Every texel of the chosen texture is placed 
 
 Read the report before using the map:
 
-- `buriedPct`: texels that sit inside another cube (the contact face of two parts). They are black and never seen. 0.3–0.4 is normal for a model built from abutting cubes.
+- `buriedPct` measures fully blocked texels, including those inside closed cubes. Rays can pass through disabled faces of open cubes. Untextured faces still cast shadows.
 - `visibleMean`: mean AO of the rest. Around 0.7–0.85 for a character or machine with `--ground`. Under 0.6 means `--distance` is large for the model or parts are packed very tightly.
-- `cubes`, `meshTriangles`, `seconds` report the scene size and elapsed bake time. Mesh faces are tested per triangle. For meshes with thousands of faces start with `--step 4 --rays 24`.
+- `cubes` counts open and closed cubes with at least one enabled face. `meshTriangles` counts only mesh triangles. Each half of a warped quad uses its own surface normal. `seconds` reports elapsed bake time. For meshes with thousands of faces start with `--step 4 --rays 24`.
 
 What the bake needs from the model:
 
@@ -106,7 +106,7 @@ node scripts/ambient_occlusion.mjs apply --ao pbr/mech_model_ao.png --ao pbr/mec
 | `--ao FILE` | required | Repeat to multiply several maps. Maps of another size are resampled. |
 | `--floor` | 0 | Lowest AO after multiplying. 0.15–0.3 stops stacked maps from turning corners to charcoal. |
 | `--albedo`, `--albedo-strength` | none, 0 | Share of the AO multiplied into the albedo. See the target table. |
-| `--tint` | `#000000` | Colour the occluded albedo is multiplied toward. Black reads as shadow; a warm dark such as `#2a211c` reads as shadow plus grime. |
+| `--tint` | `#000000` | Color the occluded albedo is multiplied toward. Black reads as shadow; a warm dark such as `#2a211c` reads as shadow plus grime. |
 | `--mer`, `--roughness-amount` | none, 0 | Roughness added where fully occluded: sheltered areas are dusty, not polished. 0.1–0.2. |
 | `--orm` | off | Write `<name>_orm.png`: red AO, green roughness, blue metalness (needs `--mer`). |
 | `--normal`, `--height` | none | Write `<name>_n.png` for LabPBR: the normal's red and green, AO in blue, and the height in alpha when given. The normal must be DirectX. |
@@ -142,8 +142,8 @@ Import `pbr/mech_final.png` and `pbr/mech_final_mer.png` in place of the worn al
 
 ## Checks
 
-- Look at the AO alone on the model first: put `<name>_ao.png` on the model as its only colour texture and render with flat lighting. It should look like an evenly lit clay model: darker where parts meet, under overhangs and near the ground, with no dark rectangle on an open face.
-- Compare a lit render before and after `apply`. Lit faces must not look dirty or grey; if they do, lower `--albedo-strength`.
+- Look at the AO alone on the model first: put `<name>_ao.png` on the model as its only color texture and render with flat lighting. It should look like an evenly lit clay model: darker where parts meet, under overhangs and near the ground, with no dark rectangle on an open face.
+- Compare a lit render before and after `apply`. Lit faces must not look dirty or gray; if they do, lower `--albedo-strength`.
 - Texture AO sits only in grooves and around raised detail, and is absent on flat panels.
 - Animated models: play the clips. Shadows that stay behind when a part moves mean `--distance` is too long for that model.
 - Tiles: place several copies; texture AO needs `--wrap` to continue across the border.
@@ -154,13 +154,13 @@ Import `pbr/mech_final.png` and `pbr/mech_final_mer.png` in place of the worn al
 | Symptom | Cause | Fix |
 |---|---|---|
 | Dark rectangle on an open face | faces share UV texels (mirrored or stacked islands) | give each face its own rectangle, or shorten `--distance` |
-| Whole model looks grey and flat | `--distance` too long, or strength too high for a PBR target | shorten `--distance`, lower `--albedo-strength` |
+| Whole model looks gray and flat | `--distance` too long, or strength too high for a PBR target | shorten `--distance`, lower `--albedo-strength` |
 | Corners and joints go black | several AO maps multiplied with no floor | `--floor 0.2` |
 | Shadow stays behind when a limb moves | rest-pose bake on an animated model | short `--distance`; `--exclude` far-moving parts |
 | No shadow under the feet | no floor in the scene | `--ground` |
 | Speckled AO | too few rays for the blur | more `--rays`, or `--blur 1.5` |
 | Soft, smeared AO on small faces | auto step on a large atlas | `--step 1` (slower) |
-| AO at island borders bleeds onto a neighbour | adjacent UV rectangles with no gutter, coarse step | `--step 1`, or leave 2–4 texels between islands |
-| `no visible face uses texture` | `--texture` names a normal or MER texture | faces reference the colour texture; pass its name |
+| AO at island borders bleeds onto a neighbor | adjacent UV rectangles with no gutter, coarse step | `--step 1`, or leave 2–4 texels between islands |
+| `no visible face uses texture` | `--texture` names a normal or MER texture | faces reference the color texture; pass its name |
 | Recesses look doubly dark under RTX | baked AO on top of traced occlusion | `--albedo-strength` 0.2 or less for RTX |
 | AO has no effect in glTF viewer | AO left in a separate file | pack with `--orm` and wire the red channel as occlusion |

@@ -63,7 +63,7 @@ function writeImage(path, { width, height, data }) {
   const extension = extname(path).toLowerCase();
   if (extension === ".png") return writeFileSync(path, PNG.sync.write({ width, height, data }));
   if (extension !== ".tga") throw new Error("output must be a .png or .tga file");
-  // Uncompressed true-colour TGA, top-left origin and eight alpha bits.
+  // Uncompressed true-color TGA, top-left origin and eight alpha bits.
   const bytes = Buffer.alloc(18 + data.length);
   bytes[2] = 2;
   bytes.writeUInt16LE(width, 12);

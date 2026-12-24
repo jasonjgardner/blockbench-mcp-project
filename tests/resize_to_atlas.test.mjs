@@ -28,7 +28,7 @@ function resize(source, width, height, ...flags) {
   return [...atlas.data];
 }
 
-test("crop precedes centre sampling and preserves RGBA at each selected texel", () => {
+test("crop precedes center sampling and preserves RGBA at each selected texel", () => {
   const source = fixture("padded canvas", 6, 5, (x, y) => [x, y, x + y, 125 + x]);
   expect(resize(source, 2, 2, "--crop", "1", "1", "4", "4")).toEqual([
     2, 2, 4, 127, 4, 2, 6, 129,
@@ -36,7 +36,7 @@ test("crop precedes centre sampling and preserves RGBA at each selected texel", 
   ]);
 });
 
-test("box sampling weights colours by alpha and snaps alpha only after averaging", () => {
+test("box sampling weights colors by alpha and snaps alpha only after averaging", () => {
   const source = fixture("fringe", 4, 2, (x, y) =>
     x < 2 ? (y ? [255, 0, 0, 0] : [0, 0, 255, 255]) : [x * 60, 10, 20, 127]);
   expect(resize(source, 2, 1, "--sample", "average")).toEqual([0, 0, 255, 128, 150, 10, 20, 127]);

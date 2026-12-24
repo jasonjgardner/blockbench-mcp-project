@@ -5,7 +5,7 @@
 
 Creates a Painter project from a Blockbench OBJ/FBX export (Painter does not
 import glTF). Blockbench exports 1 unit = 1 block = 1 m; Painter works in
-centimetres, so ``mesh_unit_scale`` is 100. Refuses to replace an open project
+centimeters, so ``mesh_unit_scale`` is 100. Refuses to replace an open project
 that has unsaved changes. With BAKE=1 it starts Painter's mesh-map bake (AO,
 curvature, normal, ...) for the selected texture sets so smart materials and
 generators have inputs. Writes a JSON result to PAINTER_RESULT.

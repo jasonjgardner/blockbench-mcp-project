@@ -52,8 +52,8 @@ function parseCLI() {
   return { source: positionals[0], destination: positionals[1], width, height, crop, sample: values.sample, threshold };
 }
 
-// A box includes source pixels whose centres fall in the target texel. For
-// nearest-neighbour sampling or magnification, take just the centre pixel.
+// A box includes source pixels whose centers fall in the target texel. For
+// nearest-neighbor sampling or magnification, take just the center pixel.
 function span(index, scale, average, offset) {
   if (average && scale > 1) {
     return [offset + Math.round(index * scale), offset + Math.round((index + 1) * scale)];

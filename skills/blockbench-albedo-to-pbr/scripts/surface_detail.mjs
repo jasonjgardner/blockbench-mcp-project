@@ -28,7 +28,7 @@ export function parseFloats(text, count, flag) {
   return values;
 }
 
-export function parseColour(text, flag) {
+export function parseColor(text, flag) {
   const digits = text.trim().replace(/^#/, "");
   if (!/^[0-9a-f]{6}$/i.test(digits)) fail(`${flag} expects #RRGGBB`);
   return digits.match(/../g).map(pair => parseInt(pair, 16) / 255);
@@ -80,7 +80,7 @@ export function islandTap(field, island, width, height, x, y, dx, dy, wrap) {
   return field[island[i] ? i : y * width + x];
 }
 
-/** Separable Gaussian with coverage normalisation to avoid bleeding in atlas gutters. */
+/** Separable Gaussian with coverage normalization to avoid bleeding in atlas gutters. */
 export function islandBlur(field, island, width, height, sigma, wrap) {
   if (sigma <= 0) return field;
   const radius = Math.ceil(3 * sigma);
@@ -312,7 +312,7 @@ function detail(args) {
   if (maps.height && args.heightAmount) changed.push("height");
   if (maps.albedo && args.albedoAmount) changed.push("albedo");
   if (!changed.length) fail("nothing to do: pair --mer/--height/--albedo with --roughness-amount/--height-amount/--albedo-amount");
-  // Multiplication changes bright texels more. Centre the RGB gain by masked BT.601 luma.
+  // Multiplication changes bright texels more. Center the RGB gain by masked BT.601 luma.
   let albedoMean = mean;
   if (maps.albedo && args.albedoAmount) {
     const { data } = maps.albedo;
@@ -461,7 +461,7 @@ function wear(args) {
     const threshold = args[side + "Threshold"], softness = args[side + "Softness"];
     const breakup = args[side + "Breakup"], amount = args[side + "Albedo"];
     const depth = args[side + "Depth"], metal = args[side + "Metal"], roughness = args[side + "Roughness"];
-    const colour = parseColour(args[side + "Color"], `--${side}-color`);
+    const color = parseColor(args[side + "Color"], `--${side}-color`);
     const low = Math.max(threshold - softness, 0), high = Math.max(threshold + softness, EPSILON);
     let grain = noiseMap;
     if (breakup && !grain) {
@@ -484,7 +484,7 @@ function wear(args) {
       if (weight >= 0.5) covered++;
       if (maps.albedo && amount) {
         const rgb = maps.albedo.data;
-        for (let c = 0; c < 3; c++) rgb[4 * i + c] = blend(rgb[4 * i + c], colour[c], weight * amount);
+        for (let c = 0; c < 3; c++) rgb[4 * i + c] = blend(rgb[4 * i + c], color[c], weight * amount);
       }
       if (maps.mer) {
         const mer = maps.mer.data;

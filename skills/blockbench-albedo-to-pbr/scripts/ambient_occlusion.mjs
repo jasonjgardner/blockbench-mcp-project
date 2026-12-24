@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
 import {
   EPSILON, applyLevels, blend, clamp, fail, guardOutputs, islandBlur, islandMask, islandTap,
-  loadGray, loadImage, parseColour, parseFloats, parseOptions, randomSource, round, saveGray, saveImage,
+  loadGray, loadImage, parseColor, parseFloats, parseOptions, randomSource, round, saveGray, saveImage,
 } from "./surface_detail.mjs";
 
 const usage = `node ambient_occlusion.mjs height --height h.png --out tex_ao.png
@@ -31,17 +31,17 @@ function stats(field, mask) {
   return { count, aoMean: count ? round(sum / count) : 1, aoMin: round(min), occludedPct: count ? round(shaded / count) : 0 };
 }
 
-/** Bilinear interpolation at pixel centres. Widen the triangle filter when reducing. */
+/** Bilinear interpolation at pixel centers. Widen the triangle filter when reducing. */
 function resize({ data, width, height }, targetWidth, targetHeight) {
   if (width === targetWidth && height === targetHeight) return data;
   function weights(source, target) {
     const ratio = source / target, scale = Math.max(1, ratio);
     return Array.from({ length: target }, (_, i) => {
-      const centre = (i + 0.5) * ratio - 0.5;
+      const center = (i + 0.5) * ratio - 0.5;
       const taps = [];
       let total = 0;
-      for (let j = Math.max(0, Math.ceil(centre - scale)); j <= Math.min(source - 1, centre + scale); j++) {
-        const weight = scale - Math.abs(j - centre);
+      for (let j = Math.max(0, Math.ceil(center - scale)); j <= Math.min(source - 1, center + scale); j++) {
+        const weight = scale - Math.abs(j - center);
         total += weight;
         taps.push({ j, weight });
       }
@@ -152,18 +152,32 @@ function elementTransforms(doc) {
 
 // Top left, top right, bottom left, bottom right in BoxGeometry UV order.
 // Bits 0, 1 and 2 select the 'to' corner on x, y, z respectively.
-const cubeFaces = {
+const cubeFaces = Object.entries({
   east:  { corners: [7, 3, 5, 1], axis: 0, sign: 1 },
   west:  { corners: [2, 6, 0, 4], axis: 0, sign: -1 },
   up:    { corners: [2, 3, 6, 7], axis: 1, sign: 1 },
   down:  { corners: [4, 5, 0, 1], axis: 1, sign: -1 },
   south: { corners: [6, 7, 4, 5], axis: 2, sign: 1 },
   north: { corners: [3, 2, 1, 0], axis: 2, sign: -1 },
-};
+});
+
+const faceTriangles = [[0, 1, 2], [1, 3, 2]];
+
+function cubeFaceUV(face, mapUV) {
+  const [u1, v1, u2, v2] = face.uv;
+  let uv = [[u1, v1], [u2, v1], [u1, v2], [u2, v2]].map(mapUV);
+  const turns = ((Math.floor((face.rotation ?? 0) / 90) % 4) + 4) % 4;
+  for (let n = 0; n < turns; n++) uv = [uv[2], uv[0], uv[3], uv[1]];
+  return uv;
+}
 
 function addCube(scene, cube, world, receives, mapUV) {
-  if (!Object.values(cube.faces ?? {}).some(face => face?.texture != null)) return;
-  const centre = scale(add(cube.from, cube.to), 0.5);
+  // A false texture is visible but untextured. A null texture leaves an opening.
+  const enabled = cubeFaces.filter(([name]) => cube.faces?.[name]?.texture != null);
+  if (!enabled.length) return;
+  scene.cubes++;
+  const closed = enabled.length === cubeFaces.length;
+  const center = scale(add(cube.from, cube.to), 0.5);
   const half = sub(cube.to, cube.from).map((d, i) => (d / 2 + (cube.inflate ?? 0)) * (cube.stretch?.[i] ?? 1));
   // Blockbench scales around the pivot before rotation. Keep the ray transform orthonormal.
   if (cube.rescale === true) {
@@ -173,28 +187,29 @@ function addCube(scene, cube, world, receives, mapUV) {
       return 1 / Math.cos((degrees > 45 ? 90 - degrees : degrees) * Math.PI / 180);
     });
     [y * z, x * z, x * y].forEach((factor, axis) => {
-      centre[axis] = pivot[axis] + (centre[axis] - pivot[axis]) * factor;
+      center[axis] = pivot[axis] + (center[axis] - pivot[axis]) * factor;
       half[axis] *= factor;
     });
   }
   const points = Array.from({ length: 8 }, (_, bits) =>
-    transform(world, centre.map((c, i) => c + (bits & (1 << i) ? half[i] : -half[i]))));
+    transform(world, center.map((c, i) => c + (bits & (1 << i) ? half[i] : -half[i]))));
   const inverse = transpose(world.matrix);
-  scene.boxes.push({
-    inverse, centre: transform(world, centre), half: half.map(Math.abs), ...bounds(points),
-  });
+  if (closed) {
+    scene.boxes.push({
+      inverse, center: transform(world, center), half: half.map(Math.abs), ...bounds(points),
+    });
+  }
 
-  for (const [name, { corners, axis, sign }] of Object.entries(cubeFaces)) {
-    const face = cube.faces?.[name];
-    if (!face?.uv || !receives(face)) continue;
-    const [u1, v1, u2, v2] = face.uv;
-    let uv = [[u1, v1], [u2, v1], [u1, v2], [u2, v2]].map(mapUV);
-    const turns = ((Math.floor((face.rotation ?? 0) / 90) % 4) + 4) % 4;
-    for (let n = 0; n < turns; n++) uv = [uv[2], uv[0], uv[3], uv[1]];
+  for (const [name, { corners, axis, sign }] of enabled) {
+    const face = cube.faces[name];
+    const uv = face.uv && receives(face) ? cubeFaceUV(face, mapUV) : null;
+    if (closed && !uv) continue;
     // Negative stretch or reversed from/to flips the face and the normal.
     const normal = scale(inverse[axis], half[axis] < 0 ? -sign : sign);
-    for (const pick of [[0, 1, 2], [1, 3, 2]]) {
-      scene.receivers.push({ points: pick.map(i => points[corners[i]]), normal, uv: pick.map(i => uv[i]) });
+    for (const pick of faceTriangles) {
+      const triangle = pick.map(i => points[corners[i]]);
+      if (!closed) scene.triangles.push(triangle);
+      if (uv) scene.receivers.push({ points: triangle, normal, uv: pick.map(i => uv[i]) });
     }
   }
 }
@@ -219,15 +234,20 @@ function addMesh(scene, mesh, world, receives, mapUV) {
     if (keys.length !== 3 && keys.length !== 4) continue;
     if (keys.length === 4) keys = sortedQuad(keys, local);
     const points = keys.map(key => worldPoints.get(key));
-    const n = cross(sub(points[1], points[0]), sub(points[2], points[0]));
-    const length = Math.hypot(...n);
-    if (length < EPSILON) continue;
-    const normal = scale(n, 1 / length);
     const mapped = receives(face) && keys.every(key => face.uv?.[key]);
     for (let i = 1; i + 1 < keys.length; i++) {
       const triangle = [points[0], points[i], points[i + 1]];
+      // A warped quad's two halves have different tangent planes.
+      const [a, b, c] = triangle;
+      const n = cross(sub(b, a), sub(c, a));
+      const length = Math.hypot(...n);
+      if (length < EPSILON) continue;
       scene.triangles.push(triangle);
-      if (mapped) scene.receivers.push({ points: triangle, normal, uv: [0, i, i + 1].map(j => mapUV(face.uv[keys[j]])) });
+      scene.meshTriangles++;
+      if (mapped) {
+        const uv = [0, i, i + 1].map(j => mapUV(face.uv[keys[j]]));
+        scene.receivers.push({ points: triangle, normal: scale(n, 1 / length), uv });
+      }
     }
   }
 }
@@ -266,7 +286,7 @@ function pickTexture(doc, wanted) {
 }
 
 function modelGeometry(doc, index, uScale, vScale, excluded) {
-  const scene = { boxes: [], triangles: [], receivers: [] };
+  const scene = { boxes: [], triangles: [], receivers: [], cubes: 0, meshTriangles: 0 };
   const worldOf = elementTransforms(doc);
   const receives = face => matches(face.texture, index, doc.textures[index]);
   const mapUV = ([u, v]) => [u * uScale, v * vScale];
@@ -281,7 +301,7 @@ function modelGeometry(doc, index, uScale, vScale, excluded) {
   return scene;
 }
 
-/** Project a texel centre onto the nearest edge when it lies outside a UV triangle. */
+/** Project a texel center onto the nearest edge when it lies outside a UV triangle. */
 function nearestEdge(uv, x, y) {
   let best = Infinity, point;
   for (let i = 0; i < 3; i++) {
@@ -401,7 +421,7 @@ function trace({ position, owner }, scene, args, distance, bias) {
     boxes.length = faces.length = 0;
     for (const box of scene.boxes) {
       if (!withinReach(box, origin, normal, distance)) continue;
-      const local = rotate(box.inverse, sub(origin, box.centre));
+      const local = rotate(box.inverse, sub(origin, box.center));
       if (local.every((v, k) => Math.abs(v) <= box.half[k])) {
         ao[i] = 0;
         break;
@@ -486,7 +506,6 @@ function bake(args, model) {
   const scene = modelGeometry(doc, index, w / uvWidth, h / uvHeight, args.exclude);
   const { low, high } = bounds([...scene.boxes.flatMap(b => [b.low, b.high]), ...scene.triangles.flat()]);
   const diagonal = Math.hypot(...sub(high, low)), distance = args.distance || diagonal / 4;
-  const meshTriangles = scene.triangles.length;
   if (args.ground) {
     const x0 = low[0] - distance, x1 = high[0] + distance, y = low[1], z0 = low[2] - distance, z1 = high[2] + distance;
     const a = [x0, y, z0], b = [x1, y, z0], c = [x0, y, z1], d = [x1, y, z1];
@@ -495,7 +514,7 @@ function bake(args, model) {
   const grid = rasterize(scene.receivers, w, h);
   const covered = Uint8Array.from(grid.owner, id => id >= 0);
   const raw = trace(grid, scene, args, distance, diagonal * 1e-4);
-  // Never blur buried (fully blocked) samples into their visible neighbours.
+  // Never blur buried (fully blocked) samples into their visible neighbors.
   const seen = covered.map((value, i) => value && raw[i] > 1e-6);
   const ao = islandBlur(raw, seen, w, h, args.blur, false);
   for (let i = 0; i < ao.length; i++) {
@@ -507,7 +526,7 @@ function bake(args, model) {
   return {
     command: "bake", out: saveGray(args.out, { width, height, data }), texture: texture.name,
     size: [width, height], frames, step, rays: args.rays, distance: round(distance, 3),
-    ground: !!args.ground, cubes: scene.boxes.length, meshTriangles, bakedTexels, aoMean,
+    ground: !!args.ground, cubes: scene.cubes, meshTriangles: scene.meshTriangles, bakedTexels, aoMean,
     visibleMean: visible.count ? visible.aoMean : 0, occludedPct: visible.occludedPct,
     buriedPct: round((bakedTexels - visible.count) / Math.max(bakedTexels, 1)),
     seconds: round((performance.now() - started) / 1000, 1),
@@ -542,7 +561,7 @@ function apply(args) {
     const field = resize(loadGray(source), width, height);
     for (let i = 0; i < ao.length; i++) ao[i] *= field[i];
   }
-  const tint = paths.albedo && parseColour(args.tint, "--tint");
+  const tint = paths.albedo && parseColor(args.tint, "--tint");
   const depth = normal && args.height && resize(loadGray(args.height), width, height);
   const orm = args.orm && new Float64Array(4 * ao.length);
   const mask = new Float64Array(ao.length);

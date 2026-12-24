@@ -37,19 +37,19 @@ function pixels(path, points) {
 
 const grays = (path, points) => pixels(path, points).map(pixel => pixel[0]);
 
-function fixture(name, size, colourAt) {
+function fixture(name, size, colorAt) {
   const path = join(workspace, name);
   const png = new PNG({ width: size, height: size });
   for (let i = 0; i < size * size; i++) {
-    const [r, g = r, b = r, a = 255] = colourAt(i % size, Math.floor(i / size));
+    const [r, g = r, b = r, a = 255] = colorAt(i % size, Math.floor(i / size));
     png.data.set([r, g, b, a], i * 4);
   }
   writeFileSync(path, PNG.sync.write(png));
   return path;
 }
 
-function solid(name, size, colour, transparentColumns = 0) {
-  return fixture(name, size, x => x < transparentColumns ? [...colour.slice(0, 3), 0] : colour);
+function solid(name, size, color, transparentColumns = 0) {
+  return fixture(name, size, x => x < transparentColumns ? [...color.slice(0, 3), 0] : color);
 }
 
 const OFF = { uv: [0, 0, 0, 0], texture: null };
@@ -134,6 +134,18 @@ test("a cube with every face disabled casts no shadow", () => {
   expect(levels).toEqual([255, 255]);
 });
 
+test("an open cube casts shadows only on rays that reach an enabled face", () => {
+  const open = { ...wall, faces: { ...solidFaces, west: OFF } };
+  const { report, levels } = bake(model("opening", { elements: [open] }), [[11, 8], [12, 8], [15, 8]], "--distance", "2");
+  // Both sides of the opening are clear. The far, untextured east wall still casts a shadow.
+  expect(levels.slice(0, 2)).toEqual([255, 255]);
+  expect(levels[2]).toBeLessThan(245);
+  expect(levels[2]).toBeGreaterThan(0);
+  expect(report.cubes).toBe(2);
+  expect(report.meshTriangles).toBe(0);
+  expect(report.buriedPct).toBe(0);
+});
+
 test("Java rescale moves both the occluder and receiver relative to their own pivots", () => {
   const rotated = { origin: [8, 1, 8], rotation: [0, 45, 0] };
   const sample = (name, floorOverride, obstruction, point) =>
@@ -204,6 +216,21 @@ test("bake receives on mesh faces and is occluded by mesh faces", () => {
   expect(unusedCubeFace).toBe(255);
 });
 
+test("a warped quad bakes like two explicit triangles with distinct normals", () => {
+  const vertices = { a: [0, 0, 0], b: [0, 0, 16], c: [16, 0, 16], d: [16, 12, 0] };
+  const uv = { a: [0, 0], b: [0, 16], c: [16, 16], d: [16, 0] };
+  const face = (...keys) => ({ vertices: keys, uv, texture: 0 });
+  const ceiling = { ...wall, from: [0, 13, 0], to: [16, 14, 16] };
+  function sample(name, faces) {
+    const mesh = { type: "mesh", uuid: "quad", vertices, faces };
+    const file = model(name, { up: OFF, elements: [mesh, ceiling] });
+    return bake(file, [[2, 13], [13, 2], [10, 5]], "--distance", "16").levels;
+  }
+  const split = sample("split", { left: face("a", "b", "c"), right: face("a", "c", "d") });
+  expect(split[1]).toBeLessThan(255);
+  expect(sample("warped", { quad: face("a", "b", "c", "d") })).toEqual(split);
+});
+
 test("bake covers faces thinner than a texel and includes elements the outliner does not list", () => {
   const sliver = bake(model("sliver", { up: { uv: [0, 4.2, 16, 4.6], texture: 0 } }), [[8, 4]]);
   expect(sliver.report.bakedTexels).toBe(16);
@@ -255,7 +282,7 @@ test("bake upsamples a coarser grid to the texture size", () => {
   expect(covered).toBeLessThan(30);
 });
 
-test("apply multiplies maps, honours the floor and edits only island texels", () => {
+test("apply multiplies maps, honors the floor and edits only island texels", () => {
   const first = solid("first_ao.png", 32, [128]);
   const second = solid("second_ao.png", 16, [128]);
   const albedo = solid("apply_albedo.png", 32, [200, 200, 200, 255], 4);

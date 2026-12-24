@@ -6,7 +6,7 @@
 Exports every texture set of the open project with a custom preset, 8-bit PNG,
 infinite padding:
 
-    PRESET=bedrock  NAME.png (base colour + opacity alpha), NAME_mer.png
+    PRESET=bedrock  NAME.png (base color + opacity alpha), NAME_mer.png
                     (R metallic, G emissive luminance, B roughness),
                     NAME_normal.png (DirectX, green-down)
     PRESET=gltf     NAME.png, NAME_orm.png (R AO, G roughness, B metallic),
