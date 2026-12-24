@@ -15,9 +15,30 @@ Spend faces on silhouette, parallax, and deformation. Delete faces no required v
 
 Use [format and delivery guidance](../blockbench-use/references/formats-and-delivery.md) when selecting a format or exporting. Block out the silhouette and proportions before UV layout and surface detail. Match polygon density to visible shape or deformation needs; automatic subdivision is not a quality step by itself.
 
-For articulated parts, create a hierarchy with pivots at joints and unique, consistent bone names. Group origins are pivots, not translations added to a cube's `from`/`to` coordinates. Place cube bounds in the model's rest coordinate space; the hierarchy applies rotations around those pivots. Mesh vertices are mesh-local, as described below. Check overlapping surfaces for z-fighting and preview moving parts for hidden gaps. See the official [modeling overview](https://blockbench.net/wiki/guides/blockbench-overview-tips/).
+For articulated parts, create a hierarchy with pivots at joints and unique, consistent bone names. Group origins are pivots, not translations added to a cube's `from`/`to` coordinates. Place cube bounds in the model's rest coordinate space; the hierarchy applies rotations around those pivots. Mesh vertices are mesh-local, as described below. Keep overlapping surfaces free of z-fighting (see [Avoid Z-Fighting](#avoid-z-fighting)) and preview moving parts for hidden gaps. See the official [modeling overview](https://blockbench.net/wiki/guides/blockbench-overview-tips/).
 
 When resizing or duplicating textured geometry at a different size, re-evaluate the face UV spans rather than blindly retaining the source rectangle. Follow [UV scale and distortion guidance](../blockbench-texturing/references/uv-scale-and-distortion.md) for side/end proportions, final scale transforms, and shared-material density. Correct mapping within the chosen geometry budget; additional cubes are not the default remedy for texture stretching.
+
+## Avoid Z-Fighting
+
+Two rendered faces that lie in the same plane and overlap flicker or show striped patches, because the renderer cannot tell which is in front. Parts may intersect; their visible faces must not share a plane.
+
+- **End a part on a surface, or bury its end with a step.** A rail that runs into a post either stops on the post's side face (a butt joint: the two faces meet back to back and are hidden), or continues inside with every face clearly behind the post's faces. A rail whose front face is flush with the post's front face z-fights over the whole buried length.
+- **Give flush-looking joins a real step.** Set rails back from posts, inset panels in frames, stand lids proud of boxes. A step of at least a tenth of the thinner part's thickness, rounded up to the model's coordinate increment, reads as design and holds up at a distance.
+- **Do not size neighbours to the same outer dimension.** In a generated layout, parts that all derive from one "outer width" land on one plane. Derive each part's end from the face it meets.
+- **Move or remove every duplicate.** `duplicate_element` with a zero offset leaves two parts in one place.
+- **Float decals, labels and trim planes off the surface.** The separation must survive the farthest intended view: depth precision falls with the square of distance. On pixel-art Minecraft assets, paint the detail into the texture instead.
+- **Use `inflate` for layers.** An armor, clothing or shell cube around another cube gets `inflate`, not the same bounds.
+- **Check rest and resting poses.** A lid that closes flush or a drawer that slides level with its frame only conflicts at that keyframe.
+
+Check with the bundled detector, which reports every coplanar or nearly coplanar overlapping face pair with its plane, area and location. It reads a `.bbmodel` file; for the open project, write a snapshot first with `export_model` (`codec_id: "project"`, a scratch `path`, `max_content_length: 0`), which does not save the project. The script path is relative to this skill's folder.
+
+```bash
+node scripts/find_coplanar_faces.mjs <model.bbmodel>           # rest pose
+node scripts/find_coplanar_faces.mjs <model.bbmodel> --poses   # also every animation's keyframe poses
+```
+
+Tolerances scale with the model's size and are listed in the report. Butt joints, edge-sharing faces, disabled faces and hidden elements are not reported. When the client has the `blockbench-z-fighting-fixer` agent, run it after blockout and after any geometry pass: it runs this check, fixes each finding with real geometry where it can, and verifies the result.
 
 ## Available Tools
 

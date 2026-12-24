@@ -1,8 +1,8 @@
 # Height processing and normal derivation
 
-Contents: [Pipeline](#pipeline) · [Height sources](#height-sources) · [Depth shaping](#depth-shaping) · [Common shaping](#common-shaping) · [Normal derivation](#normal-derivation) · [Conventions](#conventions) · [Validation report](#validation-report) · [Runtime parity](#runtime-parity)
+Contents: [Pipeline](#pipeline) · [Height sources](#height-sources) · [Depth shaping](#depth-shaping) · [Common shaping](#common-shaping) · [Normal derivation](#normal-derivation) · [Conventions](#conventions) · [Validation report](#validation-report)
 
-Both scripts run the same chain. Values are floats in 0..1 until the height is quantised to 8 bits; the normal is derived from that quantised height so the written `_height.png` is exactly what produced `_normal.png`.
+Values are floats in 0..1 until the height is quantised to 8 bits; the normal is derived from that quantised height so the written `_height.png` is exactly what produced `_normal.png`.
 
 ## Pipeline
 
@@ -74,13 +74,13 @@ Sampling: `--wrap` samples across the borders (seamless tiles), otherwise taps a
 
 ## Conventions
 
-- **DirectX (green-down)**, `--convention directx`, default. Green > 128 means the surface faces down (+V). This is what the Bedrock RTX pipeline and the reference material tooling assume; the Mojang texture-set spec and the NVIDIA texturing guide only specify the neutral colour `(128, 128, 255)`, so verify in the target renderer and regenerate with `--convention opengl` if lit relief looks inverted top-to-bottom.
-- **OpenGL (green-up)**, `--convention opengl`. Used by Blender, Unity, Godot, glTF, labPBR (Java shader packs). Converting between the two is a green-channel inversion; X and Z are shared.
+- **DirectX (green-down)**, `--convention directx`, default. Green > 128 means the surface faces down (+V). This is what the Bedrock RTX pipeline and the reference material tooling assume, and what the LabPBR standard for Java shader packs specifies; the Mojang texture-set spec and the NVIDIA texturing guide only specify the neutral colour `(128, 128, 255)`, so verify in the target renderer and regenerate with `--convention opengl` if lit relief looks inverted top-to-bottom.
+- **OpenGL (green-up)**, `--convention opengl`. Used by Blender, Unity, Godot and glTF. Converting between the two is a green-channel inversion; X and Z are shared.
 - Height: light = high, 8-bit grayscale. Bedrock texture sets accept `heightmap` **or** `normal`, never both; the heightmap layer is meant for 16× pixel-art sets, the normal layer for everything else.
 
 ## Validation report
 
-Printed as JSON by both scripts (`report`), decoding every texel to `(x, y, z)` in −1..1:
+Printed as JSON by the converter (`report`), decoding every texel to `(x, y, z)` in −1..1:
 
 | Field | Meaning | Healthy |
 |---|---|---|
@@ -93,7 +93,3 @@ Printed as JSON by both scripts (`report`), decoding every texel to `(x, y, z)` 
 | `verdict` | `ok` / `warn` / `fail` | `ok` |
 
 `heightfield` or `xy-only` means the wrong image was fed in (a height or albedo passed as a normal, or a normal passed as albedo). Large `meanXYBias` on a tile indicates an unflattened ramp in the height.
-
-## Runtime parity
-
-The WGSL kernels and the torch implementation share the maths above. On the same 8-bit height the outputs match to within 2 levels (GPU `normalize` precision); on identical luminance inputs the height PNGs are byte-identical except where a value sits exactly on a rounding boundary. Depth results differ slightly between runtimes because the PyTorch and ONNX conversions of Depth Anything are not bit-identical.

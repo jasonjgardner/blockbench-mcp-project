@@ -1,6 +1,6 @@
 ---
 name: blockbench-pbr-materials
-description: Create and manage PBR materials in Blockbench using MCP tools. Use for Bedrock texture_set.json import/export, normal or height maps, packed MER textures, material channel replacement, and uniform material properties.
+description: Create and manage PBR materials in Blockbench using MCP tools. Use for Bedrock texture_set.json import/export, normal or height maps, packed MER textures, material channel replacement, uniform material properties, and deciding how roughness variation (surface noise), curvature-masked edge wear and ambient occlusion belong in a material's channels.
 ---
 
 # Blockbench PBR Materials
@@ -13,7 +13,19 @@ Vanilla Minecraft blocks ship ready-made Bedrock texture sets: a `.texture_set.j
 
 ## Use PBR for Surface Detail
 
-Follow the selected [appearance/performance preference](../blockbench-use/references/appearance-and-performance.md). Use aligned normal or height detail for small fasteners, rivets, welds, grooves, and shallow seat ribs instead of multiplying tiny cubes. Add regional metalness and roughness variation in MER; a shared atlas can represent aluminum, rubber, and painted markings without a separate material for each visible surface. Author valid channel data rather than treating an albedo image as a normal/MER map. To derive normal, height or MER maps from an existing color texture, use [albedo to normal](../blockbench-albedo-to-normal/SKILL.md) and import the results with `create_texture` before assigning them here.
+Follow the selected [appearance/performance preference](../blockbench-use/references/appearance-and-performance.md). Use aligned normal or height detail for small fasteners, rivets, welds, grooves, and shallow seat ribs instead of multiplying tiny cubes. Add regional metalness and roughness variation in MER; a shared atlas can represent aluminum, rubber, and painted markings without a separate material for each visible surface. Author valid channel data rather than treating an albedo image as a normal/MER map. To derive normal, height or MER maps from an existing color texture, use [albedo to PBR](../blockbench-albedo-to-pbr/SKILL.md) and import the results with `create_texture` before assigning them here.
+
+### Variation and Wear
+
+A single `mer_value`, or a MER map filled with one colour per material, lights every texel alike and reads as plastic. Once the base levels are right, add the two things a clean material lacks:
+
+- **Surface noise.** Vary roughness first: low-amplitude noise of ±0.05–0.2 around the base level, with the mean left where it was. Add noise to height (then regenerate the normal) or to albedo value only where grain should be seen. Size the noise features to the texel density, and use a separate noise for each separate cause; one noise in every channel reads as static.
+- **Edge wear.** Mask convex edges with a curvature map (128 = flat, light = convex, dark = concave), break the mask up with noise, and change every channel in which the exposed material differs: colour, metalness, roughness and height. Paint chipped to steel turns metallic and glossier, not just grey. The concave half masks dirt or rust in cavities: rougher and non-metal.
+- **Curvature source.** A normal or height map only knows relief painted in the texture. A cube model's own edges come from its UV face rectangles or from a curvature bake of the mesh.
+- **Ambient occlusion.** Bedrock texture sets have no AO layer: colour, MER and a normal or heightmap are all there is. Soft shadow where parts meet, and in grooves of the texture, has to be multiplied into the albedo (lightly for RTX and Vibrant Visuals, strongly for colour-only targets) and added to roughness. glTF takes AO in the red channel of an ORM texture and LabPBR in the blue channel of the normal texture.
+- **Colour-only targets** (Bedrock Classic, vanilla Java) need the wear and grain baked into the albedo; PBR targets keep cavity darkening in the albedo slight, because the lighting already supplies it.
+
+Blockbench has no noise, curvature or AO tool, and brushing these by hand is practical only at 16×. Generate them in [albedo to PBR](../blockbench-albedo-to-pbr/SKILL.md): `surface_detail.mjs` in step 5 (see its [surface detail and wear reference](../blockbench-albedo-to-pbr/references/surface-detail-and-wear.md)) and `ambient_occlusion.mjs` in step 6, which makes AO from a height map or bakes it from the `.bbmodel` (see its [ambient occlusion reference](../blockbench-albedo-to-pbr/references/ambient-occlusion.md)). Import the edited maps with `create_texture` and assign them as below.
 
 Normal/height shading does not create silhouette thickness, open railing holes, or collision. Preserve geometry where these matter. Confirm the destination's rendering mode actually uses PBR, retain a readable color-only fallback, and account for the memory cost of extra maps. Bedrock's Classic pipeline uses the color layer; normal and heightmap are mutually exclusive texture-set layers. See the [official texture-set specification](https://mojang.github.io/bedrock-samples/Texture%20Sets.html).
 
