@@ -223,7 +223,18 @@ async function runFetch(indexes) {
 async function loadTree() {
   const cacheDir = outDir ?? os.tmpdir();
   const cacheFile = path.join(cacheDir, `bedrock-samples-tree-${ref.replace(/[^\w.-]/g, "_")}.json`);
-  if (fs.existsSync(cacheFile)) return JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  const cached = fs.lstatSync(cacheFile, { throwIfNoEntry: false });
+  if (cached) {
+    if (!cached.isFile()) throw new Error("Tree cache must be a regular file.");
+    const fd = fs.openSync(cacheFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (opened.dev !== cached.dev || opened.ino !== cached.ino) throw new Error("Tree cache changed while opening.");
+      return JSON.parse(fs.readFileSync(fd, "utf8"));
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   const response = await fetch(`https://api.github.com/repos/${REPO}/git/trees/${ref}?recursive=1`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "blockbench-vanilla-textures" },
   });
@@ -233,7 +244,12 @@ async function loadTree() {
     .filter(file => file.startsWith("resource_pack/textures/") && /\.(png|tga)$/.test(file) && !/_(mers|mer|normal|heightmap)\.tga$/.test(file))
     .map(file => file.replace("resource_pack/textures/", ""));
   fs.mkdirSync(cacheDir, { recursive: true });
-  fs.writeFileSync(cacheFile, JSON.stringify(paths));
+  try {
+    fs.writeFileSync(cacheFile, JSON.stringify(paths), { flag: "wx" });
+  } catch (error) {
+    // Another search may have populated the cache while the request was in flight.
+    if (error.code !== "EEXIST" || !fs.lstatSync(cacheFile).isFile()) throw error;
+  }
   return paths;
 }
 
