@@ -162,8 +162,21 @@ const cubeFaces = {
 };
 
 function addCube(scene, cube, world, receives, mapUV) {
+  if (!Object.values(cube.faces ?? {}).some(face => face?.texture != null)) return;
   const centre = scale(add(cube.from, cube.to), 0.5);
   const half = sub(cube.to, cube.from).map((d, i) => (d / 2 + (cube.inflate ?? 0)) * (cube.stretch?.[i] ?? 1));
+  // Blockbench scales around the pivot before rotation. Keep the ray transform orthonormal.
+  if (cube.rescale === true) {
+    const pivot = cube.origin ?? ZERO;
+    const [x, y, z] = (cube.rotation ?? ZERO).map(angle => {
+      const degrees = Math.abs(angle);
+      return 1 / Math.cos((degrees > 45 ? 90 - degrees : degrees) * Math.PI / 180);
+    });
+    [y * z, x * z, x * y].forEach((factor, axis) => {
+      centre[axis] = pivot[axis] + (centre[axis] - pivot[axis]) * factor;
+      half[axis] *= factor;
+    });
+  }
   const points = Array.from({ length: 8 }, (_, bits) =>
     transform(world, centre.map((c, i) => c + (bits & (1 << i) ? half[i] : -half[i]))));
   const inverse = transpose(world.matrix);

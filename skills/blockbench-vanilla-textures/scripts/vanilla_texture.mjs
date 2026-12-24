@@ -173,18 +173,29 @@ async function downloadImage(relative) {
   return undefined;
 }
 
-/** Download a texture_set.json and every image layer it names (colors given as values are skipped). */
-async function downloadTextureSet(relative) {
+/** Validate every referenced image before writing any files from this request. */
+async function readTextureSet(relative) {
   validateTexturePath(relative);
   const url = `${cdnBase}/textures/${relative}.texture_set.json`;
   const bytes = await fetchBytes(url);
   if (!bytes) return undefined;
-  const file = writeTextureFile(`${relative}.texture_set.json`, bytes);
   const layers = parseLenientJson(bytes.toString("utf8"))["minecraft:texture_set"] ?? {};
   const folder = path.posix.dirname(relative);
-  const imageLayers = Object.entries(layers).filter(([, value]) => typeof value === "string" && !value.startsWith("#"));
+  const imageLayers = [];
+  for (const [layer, name] of Object.entries(layers)) {
+    if (typeof name !== "string" || name.startsWith("#")) continue;
+    const image = `${folder}/${name}`;
+    validateTexturePath(image);
+    validateTexturePath(name);
+    imageLayers.push([layer, image]);
+  }
+  return { relative, bytes, imageLayers };
+}
+
+async function downloadTextureSet({ relative, bytes, imageLayers }) {
+  const file = writeTextureFile(`${relative}.texture_set.json`, bytes);
   const downloaded = await Promise.all(
-    imageLayers.map(async ([layer, name]) => [layer, await downloadImage(`${folder}/${name}`)])
+    imageLayers.map(async ([layer, image]) => [layer, await downloadImage(image)])
   );
   return { file: path.resolve(file), layers: Object.fromEntries(downloaded.map(([layer, image]) => [layer, image?.file ?? null])) };
 }
@@ -208,11 +219,12 @@ async function runFetch(indexes) {
   const atlasEntries = requests.flatMap(request => Object.values(request.atlas_keys).filter(Boolean));
   const unique = [...new Map(atlasEntries.map(entry => [entry.path, entry])).values()];
   unique.forEach(entry => validateTexturePath(entry.path));
-  const textures = await Promise.all(unique.map(async entry => {
+  const sets = flag("pbr") ? await Promise.all(unique.map(entry => readTextureSet(entry.path))) : [];
+  const textures = await Promise.all(unique.map(async (entry, index) => {
     const image = await downloadImage(entry.path);
     if (!image) return { texture: entry.path, error: "not found as .png or .tga" };
     const described = describeTexture(entry.path, image, indexes.flipbooks, entry.atlas_tint);
-    const textureSet = flag("pbr") ? await downloadTextureSet(entry.path) : undefined;
+    const textureSet = sets[index] && await downloadTextureSet(sets[index]);
     return { ...described, variants: entry.variants, texture_set: textureSet };
   }));
   const manifest = { source: `https://github.com/${REPO}`, ref, license: LICENSE, requests, textures };
@@ -220,21 +232,28 @@ async function runFetch(indexes) {
   return manifest;
 }
 
+function readTreeCache(cacheFile) {
+  const cached = fs.lstatSync(cacheFile, { throwIfNoEntry: false });
+  if (!cached) return;
+  if (!cached.isFile()) throw new Error("Tree cache must be a regular file.");
+  const fd = fs.openSync(cacheFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fs.fstatSync(fd);
+    if (opened.dev !== cached.dev || opened.ino !== cached.ino) throw new Error("Tree cache changed while opening.");
+    const paths = JSON.parse(fs.readFileSync(fd, "utf8"));
+    if (Array.isArray(paths) && paths.every(item => typeof item === "string")) return paths;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function loadTree() {
   const cacheDir = outDir ?? os.tmpdir();
   const cacheFile = path.join(cacheDir, `bedrock-samples-tree-${ref.replace(/[^\w.-]/g, "_")}.json`);
-  const cached = fs.lstatSync(cacheFile, { throwIfNoEntry: false });
-  if (cached) {
-    if (!cached.isFile()) throw new Error("Tree cache must be a regular file.");
-    const fd = fs.openSync(cacheFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-    try {
-      const opened = fs.fstatSync(fd);
-      if (opened.dev !== cached.dev || opened.ino !== cached.ino) throw new Error("Tree cache changed while opening.");
-      return JSON.parse(fs.readFileSync(fd, "utf8"));
-    } finally {
-      fs.closeSync(fd);
-    }
-  }
+  const cached = readTreeCache(cacheFile);
+  if (cached) return cached;
   const response = await fetch(`https://api.github.com/repos/${REPO}/git/trees/${ref}?recursive=1`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "blockbench-vanilla-textures" },
   });
@@ -244,11 +263,23 @@ async function loadTree() {
     .filter(file => file.startsWith("resource_pack/textures/") && /\.(png|tga)$/.test(file) && !/_(mers|mer|normal|heightmap)\.tga$/.test(file))
     .map(file => file.replace("resource_pack/textures/", ""));
   fs.mkdirSync(cacheDir, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(cacheDir, ".bedrock-tree-"));
+  const temporary = path.join(staging, "tree.json");
   try {
-    fs.writeFileSync(cacheFile, JSON.stringify(paths), { flag: "wx" });
-  } catch (error) {
-    // Another search may have populated the cache while the request was in flight.
-    if (error.code !== "EEXIST" || !fs.lstatSync(cacheFile).isFile()) throw error;
+    fs.writeFileSync(temporary, JSON.stringify(paths), { flag: "wx" });
+    try {
+      // A hard link publishes complete bytes without replacing a concurrent winner.
+      fs.linkSync(temporary, cacheFile);
+    } catch (error) {
+      // Some Windows volumes and sandboxes also prohibit hard links.
+      if (!["EEXIST", "EPERM", "ENOTSUP", "ENOSYS"].includes(error.code)) throw error;
+      const winner = readTreeCache(cacheFile);
+      if (winner) return winner;
+      // Rename publishes complete bytes and can also repair an old partial file.
+      fs.renameSync(temporary, cacheFile);
+    }
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
   }
   return paths;
 }

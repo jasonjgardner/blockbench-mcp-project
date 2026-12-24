@@ -8,8 +8,8 @@ Run inside Blender, after the .blend and before ``-a``:
 Several workers may render the same frame range at once, one per GPU. Each
 worker skips frames that already exist and writes an empty placeholder when it
 starts a frame, so the workers share the range without coordination and a rerun
-resumes where the last one stopped. A worker that crashes leaves a 0-byte
-placeholder behind; delete those files and run again to fill the gaps.
+resumes where the last one stopped. Run render.cmd again after a crash to
+clear placeholders and quarantine damaged PNGs before restarting the workers.
 
 Options (after ``--``):
     --gpu N|all|cpu   Render on GPU N only (default), every GPU, or the CPU.
@@ -48,20 +48,18 @@ def gpu_devices(prefs, backend):
         prefs.compute_device_type = backend
     except TypeError:
         return []
-    prefs.get_devices()
-    return [d for d in prefs.devices if d.type == backend]
+    # prefs.devices also retains entries for disconnected GPUs.
+    return [d for d in prefs.get_devices_for_type(backend) if d.type == backend]
 
 
 def pick_backend(prefs):
     """First backend with at least one GPU, preferring OptiX on NVIDIA."""
-    found = [(b, gpu_devices(prefs, b)) for b in BACKENDS]
-    usable = [(b, devs) for b, devs in found if devs]
-    if not usable:
-        return None, []
-    backend, devices = usable[0]
-    prefs.compute_device_type = backend
-    prefs.get_devices()
-    return backend, devices
+    for backend in BACKENDS:
+        devices = gpu_devices(prefs, backend)
+        if devices:
+            # Probing another backend can invalidate the device references.
+            return backend, devices
+    return None, []
 
 
 def list_devices():

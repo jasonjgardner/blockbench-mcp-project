@@ -6,6 +6,10 @@ import vm from "node:vm";
 test("format template round-trips root and grouped cube faces and uses the native writer", () => {
   let plugin;
   let codec;
+  let importAction;
+  let file;
+  let message;
+  let projects = 0;
   let nextTexture = 0;
   class Texture {
     static all = [];
@@ -17,7 +21,7 @@ test("format template round-trips root and grouped cube faces and uses the nativ
   class Group {
     static all = [];
     constructor(data) { Object.assign(this, data); this.children = []; }
-    init() { Group.all.push(this); return this; }
+    init() { Group.all.push(this); outliner.root.push(this); return this; }
     addTo(parent) { parent.children.push(this); }
   }
   class Cube {
@@ -31,15 +35,23 @@ test("format template round-trips root and grouped cube faces and uses the nativ
   const outliner = { root: [] };
   const context = {
     Plugin: { register: (_name, value) => { plugin = value; } },
-    Codec: class { constructor(_name, value) { Object.assign(this, value); codec = this; } },
+    Codec: class {
+      constructor(_name, value) { Object.assign(this, value); codec = this; }
+      load(model, file) {
+        assert.ok(this.format instanceof context.ModelFormat);
+        context.newProject();
+        context.Project.export_path = file.path;
+        this.parse(model, file.path);
+      }
+    },
     ModelFormat: class {},
-    Action: class {},
+    Action: class { constructor(id, action) { if (id === "import_my_format") importAction = action; } },
     MenuBar: { addAction() {} },
     Project: { name: "model" },
     Texture, Group, Cube, Outliner: outliner,
-    newProject() { Texture.all = []; Group.all = []; outliner.root = []; },
+    newProject() { projects++; context.Project = {}; Texture.all = []; Group.all = []; outliner.root = []; },
     Canvas: { updateAll() {} },
-    Blockbench: { showQuickMessage() {} },
+    Blockbench: { showQuickMessage(text) { message = text; }, import(_, callback) { callback([file]); } },
   };
   vm.runInNewContext(readFileSync(new URL("../skills/blockbench-plugins/assets/format_plugin.js", import.meta.url), "utf8"), context);
   plugin.onload();
@@ -60,8 +72,11 @@ test("format template round-trips root and grouped cube faces and uses the nativ
   outliner.root.push(cube, group);
   const exported = codec.compile();
   for (const input of [exported, JSON.parse(exported)]) {
-    codec.parse(input, "test.mymodel");
-    const root = outliner.root[0];
+    const before = projects;
+    codec.load(input, { path: "test.mymodel" });
+    assert.equal(projects, before + 1);
+    assert.equal(context.Project.export_path, "test.mymodel");
+    const root = outliner.root.find(element => element instanceof Cube);
     assert.equal(root.inflate, 0.5);
     assert.equal(root.faces.north.rotation, 90);
     assert.equal(root.faces.north.texture, Texture.all[0].uuid);
@@ -70,4 +85,15 @@ test("format template round-trips root and grouped cube faces and uses the nativ
     assert.equal(Group.all[0].children[0].faces.north.texture, Texture.all[0].uuid);
     assert.equal(Group.all[0].children[0].faces.north.rotation, 90);
   }
+  const legacy = JSON.parse(exported);
+  legacy.model.bones.find(b => b.name === "bone").cubes[0].faces.north.texture = "old-uuid";
+  file = { path: "legacy.mymodel", content: JSON.stringify(legacy) };
+  importAction.click();
+  assert.equal(projects, 3);
+  assert.equal(context.Project.export_path, file.path);
+  assert.match(message, /1 missing texture/);
+  assert.equal(Group.all[0].children[0].faces.north.texture, false);
+  const faces = JSON.parse(codec.compile()).model.bones.find(b => b.name === "bone").cubes[0].faces;
+  assert.equal(faces.north.texture, false);
+  assert.equal(faces.south.texture, null);
 });

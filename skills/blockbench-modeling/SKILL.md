@@ -38,6 +38,8 @@ node scripts/find_coplanar_faces.mjs <model.bbmodel>           # rest pose
 node scripts/find_coplanar_faces.mjs <model.bbmodel> --poses   # also every animation's keyframe poses
 ```
 
+With `--poses`, each entry in `pose_conflicts` groups one element pair in one animation. Check each face's `times` and `region` to locate the overlap. The pair's area is the largest overlap at any single sample. Its element bounds describe the first conflicting pose.
+
 Tolerances scale with the model's size and are listed in the report. Butt joints, edge-sharing faces, disabled faces and hidden elements are not reported. When the client has the `blockbench-z-fighting-fixer` agent, run it after blockout and after any geometry pass: it runs this check, fixes each finding with real geometry where it can, and verifies the result.
 
 ## Available Tools

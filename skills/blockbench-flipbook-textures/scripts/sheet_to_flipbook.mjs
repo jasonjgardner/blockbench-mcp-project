@@ -95,8 +95,11 @@ function layout(source, opts) {
   }
   const [cols, rows] = opts.grid.split(",").map(n => positive(n, "--grid"));
   const [x, y, w, h] = check(opts.crop?.split(",").map(Number) ?? [0, 0, source.width, source.height]);
-  const [gx, gy] = opts.gap?.split(",").map(Number) ?? [0, 0];
-  if (gx < 0 || gy < 0) throw new Error("Grid gaps must be nonnegative");
+  const gaps = opts.gap?.split(",") ?? ["0", "0"];
+  if (gaps.length !== 2 || gaps.some(n => !/^\d+$/.test(n) || !Number.isSafeInteger(Number(n)))) {
+    throw new Error("Grid gaps must be two nonnegative integers");
+  }
+  const [gx, gy] = gaps.map(Number);
   const cw = (w - (cols - 1) * gx) / cols, ch = (h - (rows - 1) * gy) / rows;
   if (cw <= 0 || ch <= 0 || !Number.isInteger(cw) || !Number.isInteger(ch)) {
     throw new Error("Grid must divide into whole pixels. Measure --crop and --gap or use --rects");

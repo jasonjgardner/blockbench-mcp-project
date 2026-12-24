@@ -312,12 +312,26 @@ function detail(args) {
   if (maps.height && args.heightAmount) changed.push("height");
   if (maps.albedo && args.albedoAmount) changed.push("albedo");
   if (!changed.length) fail("nothing to do: pair --mer/--height/--albedo with --roughness-amount/--height-amount/--albedo-amount");
+  // Multiplication changes bright texels more. Centre the RGB gain by masked BT.601 luma.
+  let albedoMean = mean;
+  if (maps.albedo && args.albedoAmount) {
+    const { data } = maps.albedo;
+    let brightness = 0, weightedNoise = 0;
+    for (let i = 0; i < field.length; i++) {
+      const j = 4 * i;
+      const weight = mask[i] * (0.299 * data[j] + 0.587 * data[j + 1] + 0.114 * data[j + 2]);
+      brightness += weight;
+      weightedNoise += field[i] * weight;
+    }
+    if (brightness > 0) albedoMean = weightedNoise / brightness;
+  }
   for (let i = 0; i < field.length; i++) {
     const signed = (field[i] - mean) * 2 * mask[i];
     if (maps.mer) maps.mer.data[4 * i + 2] += signed * args.roughnessAmount;
     if (maps.height) maps.height.data[i] += signed * args.heightAmount;
-    if (maps.albedo) {
-      for (let c = 0; c < 3; c++) maps.albedo.data[4 * i + c] *= 1 + signed * args.albedoAmount;
+    if (maps.albedo && args.albedoAmount) {
+      const gain = 1 + (field[i] - albedoMean) * 2 * mask[i] * args.albedoAmount;
+      for (let c = 0; c < 3; c++) maps.albedo.data[4 * i + c] *= gain;
     }
   }
   return {

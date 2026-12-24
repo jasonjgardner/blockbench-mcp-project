@@ -1,7 +1,7 @@
 /** Run with `bun test <this file>` with Node.js and pngjs installed. */
 import { PNG } from "pngjs";
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -186,6 +186,40 @@ test("wear leaves off-island texels out of the masks", () => {
   expect(border).toBe(255);
 });
 
+function checkCollision(folder, albedo, painted, collision) {
+  const converter = join(dirname(script), "albedo_to_normal.mjs");
+  const out = join(workspace, "unwritten");
+  const result = Bun.spawnSync(["node", converter, albedo, "--out", out, "--material-folder", folder,
+    "--height-source", "file", "--height-file", painted, "--invert-height"]);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString()).toContain(`overwrite an input (${collision})`);
+  expect(existsSync(out)).toBe(false);
+}
+
+test("material export checks both inputs before writing or starting the GPU", () => {
+  for (const label of ["albedo", "height", "normal", "metallic", "emissive", "roughness"]) {
+    const folder = join(workspace, `material-${label}`);
+    mkdirSync(folder);
+    const target = join(folder, `${label}.png`);
+    writeFileSync(target, readFileSync(maps.height));
+    if (label === "emissive") checkCollision(folder, target, maps.height, target);
+    else checkCollision(folder, maps.albedo, target, target);
+    expect(readFileSync(target)).toEqual(readFileSync(maps.height));
+  }
+});
+
+test("material export detects an alias of the height input", () => {
+  const folder = join(workspace, "material-alias");
+  mkdirSync(folder);
+  const alias = join(folder, "roughness.png");
+  // Some Windows sandboxes prohibit hard links. Use a case alias on NTFS.
+  const painted = process.platform === "win32" ? join(folder, "ROUGHNESS.PNG") : maps.height;
+  if (process.platform === "win32") writeFileSync(painted, readFileSync(maps.height));
+  else linkSync(painted, alias);
+  checkCollision(folder, maps.albedo, painted, alias);
+  expect(existsSync(join(folder, "albedo.png"))).toBe(false);
+});
+
 test("wear and detail refuse to overwrite an input", () => {
   const curvature = join(workspace, "guard_curv.png");
   run("curvature", "--height", maps.height, "--out", curvature);
@@ -278,6 +312,16 @@ test("face rectangles reject input without a region list and ignore sides clippe
   const [realEdge, imageBorder] = inspect(out, [[24, 12], [31, 12]]).points.map(point => point[0]);
   expect(realEdge).toBe(255);
   expect(imageBorder).toBe(128);
+});
+
+test("albedo detail preserves average brightness when the noise follows the source", () => {
+  const noise = fixture("correlated_noise", x => x % 2 ? 255 : 0, 0);
+  const albedo = fixture("correlated_albedo", x => x % 2 ? 204 : 51);
+  const report = run("detail", "--noise", noise, "--albedo", albedo, "--albedo-amount", "0.1");
+  const after = inspect(report.outputs.albedo, [[0, 0], [1, 0]]);
+  expect(after.mean[0]).toBe(127.5);
+  expect(after.points[0][0]).toBeLessThan(51);
+  expect(after.points[1][0]).toBeGreaterThan(204);
 });
 
 test("detail adds variation without moving the mean and skips the gutter", () => {

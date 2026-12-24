@@ -106,7 +106,12 @@ function resize(image, { width, height, crop, sample, threshold }) {
 
 try {
   const opts = parseCLI();
-  const image = PNG.sync.read(readFileSync(opts.source));
+  const bytes = readFileSync(opts.source);
+  if ((bytes[0] === 0xff && bytes[1] === 0xd8) ||
+      (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP")) {
+    throw new Error("Convert JPEG or WebP to PNG first with ImageMagick (magick input.webp PNG32:input.png), then pass the PNG.");
+  }
+  const image = PNG.sync.read(bytes);
   const atlas = resize(image, opts);
   mkdirSync(dirname(resolve(opts.destination)), { recursive: true });
   writeFileSync(opts.destination, PNG.sync.write(atlas));

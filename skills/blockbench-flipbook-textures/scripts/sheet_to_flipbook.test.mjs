@@ -150,6 +150,9 @@ test.each([
   ["missing source cell", ["--grid", "2", "2", "--indices", "4"], "outside the sheet"],
   ["too many frames", ["--grid", "2", "2", "--count", "5"], "exceeds the number"],
   ["negative gap", ["--grid", "2", "2", "--gap", "-1", "0"], "nonnegative"],
+  ["fractional gap", ["--grid", "3", "1", "--gap=0.5,0"], "nonnegative integers"],
+  ["unsafe gap", ["--grid", "1", "1", "--gap=0,9007199254740992"], "nonnegative integers"],
+  ["missing gap", ["--grid", "1", "1", "--gap=0,"], "nonnegative integers"],
   ["zero tick duration", ["--grid", "2", "2", "--ticks-per-frame", "0"], "positive integer"],
   ["ambiguous selection", ["--grid", "2", "2", "--count", "2", "--indices", "0,1"], "not allowed with argument"],
 ])("rejects %s without writing an output", async (name, args, message) => {

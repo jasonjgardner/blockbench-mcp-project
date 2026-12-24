@@ -32,7 +32,7 @@ If the tools are not connected, give the user the command above with their folde
   textures/               source PNGs (albedo, normal, MER) before they are embedded
   blender/<slug>.blend    the deliverable scene
   blender/scripts/        import_and_fix.py, assemble.py, lights_cameras.py
-  render/                 render.cmd, render_worker.py, preview/, frames/, logs/, <slug>.mp4
+  render/                 render.cmd, render_worker.py, check_frames.mjs, preview/, frames/, logs/, <slug>.mp4
 ```
 
 Keep every script that produced something. The `.blend` must be rebuildable by running `blender/scripts/*.py` in order.

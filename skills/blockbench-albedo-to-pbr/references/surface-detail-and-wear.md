@@ -70,7 +70,7 @@ node scripts/surface_detail.mjs detail --noise pbr/grain.png --albedo block.png 
   --roughness-amount 0.12 --height-amount 0.02 --albedo-amount 0.05 --out pbr
 ```
 
-Each amount is the ± swing at the noise's extremes; a map with amount 0 is copied through unchanged. The noise is centred on its own mean first (taken inside `--mask` when one is given), so the material's average roughness, height and brightness stay where the MER and height passes put them.
+Each amount controls the strength of the detail. A map with amount 0 is copied through unchanged. Roughness and height use the mean noise inside the mask. Albedo multiplies RGB, so its noise mean also accounts for each texel's brightness (BT.601 luma). This preserves average brightness, roughness and height before clipping and rounding to PNG values.
 
 | Flag | Subtle | Strong | Notes |
 |---|---|---|---|

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -65,29 +66,50 @@ test("Painter parameters preserve paths and quotes without changing script struc
   assert.throws(() => substitute('"{{MESH}}"', []), /Missing --set/);
 });
 
-test("Node sends the bundled Painter template and detects host-side errors even on HTTP 200", () => {
-  const runner = new URL("painter_remote.mjs", scripts);
+async function painter(t, handler, ...args) {
+  const server = createServer(handler);
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const runner = fileURLToPath(new URL("painter_remote.mjs", scripts));
+  return new Promise(resolve => {
+    execFile("node", [runner, "--host", "127.0.0.1", "--port", String(server.address().port), ...args],
+      { timeout: 4000 }, (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
+  });
+}
+
+test("Node sends the bundled Painter template and detects host-side errors even on HTTP 200", async t => {
   const script = fileURLToPath(new URL("painter_new_project.py", scripts));
-  const mock = `
-    import { writeFileSync } from "node:fs";
-    globalThis.fetch = async (url, options) => {
-      const source = Buffer.from(JSON.parse(options.body).python, "base64").toString();
-      if (!source.includes('mesh = "C:/model.obj"')) throw new Error("Bad template");
-      const path = /with open\\("([^"]+)"/.exec(source)[1];
-      writeFileSync(path, JSON.stringify({ ok: false, error: "unsaved" }));
-      return new Response("null");
-    };
-    await import(${JSON.stringify(runner.href)});
-  `;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", mock, fileURLToPath(runner), "--python-file", script,
-    "--result", "--set", "MESH=C:/model.obj", "--set", "NORMAL=DirectX", "--set", "RESOLUTION=1024", "--set", "BAKE=0",
-  ], { encoding: "utf8" });
+  const result = await painter(t, async (req, res) => {
+    assert.equal(req.url, "/run.json");
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const source = Buffer.from(JSON.parse(body).python, "base64").toString();
+    assert.ok(source.includes('mesh = "C:/model.obj"'));
+    const path = /with open\("([^"]+)"/.exec(source)[1];
+    writeFileSync(path, JSON.stringify({ ok: false, error: "unsaved" }));
+    res.end("null");
+  }, "--python-file", script, "--timeout", "600", "--result", "--set", "MESH=C:/model.obj",
+  "--set", "NORMAL=DirectX", "--set", "RESOLUTION=1024", "--set", "BAKE=0");
   assert.equal(result.status, 1, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.equal(report.status, 200);
   assert.equal(report.ok, false);
   assert.equal(report.result?.error, "unsaved", result.stdout);
 });
+
+for (const stage of ["headers", "body"]) {
+  test(`Painter deadline interrupts stalled ${stage}`, async t => {
+    let received = false;
+    const result = await painter(t, (req, res) => {
+      received = true;
+      req.resume();
+      if (stage === "body") res.write('{"ok":');
+    }, "--ping", "--timeout", "0.25");
+    assert.ok(received);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(JSON.parse(result.stdout).error, /Cannot reach Painter/);
+  });
+}
 
 function prep(...args) {
   const script = fileURLToPath(new URL("prep_maps.mjs", scripts));

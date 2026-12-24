@@ -7,9 +7,9 @@ description: Derive height, tangent-space normal and packed MER (metalness, emis
 
 PBR channels are derived, not painted: albedo → height field → tangent-space normal, then metalness, emissive and roughness inferred from the albedo, the height and the normal's curvature and packed into one MER image. Load [blockbench-use](../blockbench-use/SKILL.md) first for discovery and verification, and [blockbench-pbr-materials](../blockbench-pbr-materials/SKILL.md) to assign the results. This skill produces the image files only.
 
-Copy the scripts and their `shaders/` directory into a Node.js project. Install `pngjs` for all three scripts. For `scripts/albedo_to_normal.mjs`, also install `vgpu` and, for depth estimation only, `@huggingface/transformers`. See [Node setup and troubleshooting](references/node-vgpu.md).
+Copy the entire `scripts/` directory into a Node.js project. Keep `surface_detail.mjs` beside the converter and the AO script because they share its file checks. Install `pngjs` for all three scripts. For `scripts/albedo_to_normal.mjs`, also install `vgpu` and, for depth estimation only, `@huggingface/transformers`. See [Node setup and troubleshooting](references/node-vgpu.md).
 
-The converter writes `<name>_height.png` (grayscale, light = high), `<name>_normal.png` (RGB, opaque) and `<name>_mer.png` (R metalness, G emissive, B roughness) and prints a JSON report. Two optional Node scripts work without a GPU. Use `scripts/surface_detail.mjs` for noise and curvature-masked wear (step 5) and `scripts/ambient_occlusion.mjs` for AO (step 6).
+The converter writes `<name>_height.png` (grayscale, light = high), `<name>_normal.png` (RGB, opaque) and `<name>_mer.png` (R metalness, G emissive, B roughness) and prints a JSON report. Two optional steps work without a GPU. Use `scripts/surface_detail.mjs` for noise and curvature-masked wear (step 5) and `scripts/ambient_occlusion.mjs` for AO (step 6).
 
 ## Workflow
 
@@ -59,7 +59,7 @@ node scripts/albedo_to_normal.mjs planks.png --out ./pbr --height-source depth -
 | `--rough-curvature W`, `--rough-height I`, `--rough-weights V,E,S`, `--rough-scale`, `--rough-bias` | 0.25, 0, 0.4/0.3/0.3, 1, 0 | Roughness terms: normal curvature (crevices rougher, ridges smoother), height influence, variance/edge/saturation weights, output remap. |
 | `--metal-brightness`, `--metal-saturation`, `--gold-hue`, `--copper-hue`, `--no-metal-clean` | 0.6, 0.15, 0.11–0.17, 0.03–0.10, clean on | Metal heuristic thresholds; the clean-up is a 3×3 majority vote against speckle. |
 | `--emissive-brightness`, `--emissive-saturation`, `--emissive-overbright`, `--emissive-softness` | 0.8, 0.5, 1 (off), 0 | Emissive thresholds, over-bright fallback, glow-edge anti-aliasing. |
-| `--material-folder DIR` | off | Also export albedo, height, normal and individual MER channels as PNGs. |
+| `--material-folder DIR` | off | Also export albedo, height, normal and individual MER channels as PNGs. Choose a separate folder if an output would overwrite your albedo or painted height file. |
 | `--depth-device`, `--depth-dtype`, `--gpu` | cpu, fp32, auto | See [Node setup](references/node-vgpu.md). |
 
 MER inference is heuristic. Read [references/mer-inference.md](references/mer-inference.md) before tuning it: bright desaturated colours read as metal and bright saturated colours read as glow, which is wrong for wool, bone, snow, pale skin, yellow beaks and painted signs. Decide the material first, then choose `auto`, a uniform value or palette overrides per channel.

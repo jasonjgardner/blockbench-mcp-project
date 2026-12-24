@@ -4,6 +4,7 @@
 // node painter_remote.mjs --python-file painter_new_project.py --result --set MESH=... ...
 // Painter runs the supplied source in its own interpreter. Node only talks to /run.json.
 import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -36,16 +37,25 @@ export function substitute(source, settings, resultPath) {
 }
 
 async function post(url, kind, source, timeoutMs) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ [kind]: Buffer.from(source, "utf8").toString("base64") }),
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: "error",
+  const body = JSON.stringify({ [kind]: Buffer.from(source, "utf8").toString("base64") });
+  // Painter may spend minutes exporting before sending headers. Use one deadline
+  // for the whole exchange without fetch's separate header and body timeouts.
+  const response = await new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
+      signal: AbortSignal.timeout(timeoutMs),
+      agent: false,
+    }, resolve);
+    req.on("error", reject);
+    req.end(body);
   });
-  const payload = decode(await response.text());
-  const ok = response.status === 200 && !(payload && typeof payload === "object" && "error" in payload);
-  return { ok, status: response.status, response: payload };
+  let text = "";
+  for await (const chunk of response.setEncoding("utf8")) text += chunk;
+  const payload = decode(text);
+  const status = response.statusCode;
+  const ok = status === 200 && !(payload && typeof payload === "object" && "error" in payload);
+  return { ok, status, response: payload };
 }
 
 async function waitReady(url, waitMs) {

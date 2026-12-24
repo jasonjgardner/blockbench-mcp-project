@@ -98,6 +98,7 @@ const mulMat3 = (a, b) => {
   return [at(0, 0), at(0, 1), at(0, 2), at(1, 0), at(1, 1), at(1, 2), at(2, 0), at(2, 1), at(2, 2)];
 };
 const mulVec = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+const transpose = m => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 
 /** Rotation matrix for Blockbench Euler angles in degrees (Rz · Ry · Rx). */
 function eulerZYX(degrees) {
@@ -114,8 +115,8 @@ const apply = (transform, point) => add(mulVec(transform.m, point), transform.t)
 const compose = (a, b) => ({ m: mulMat3(a.m, b.m), t: add(mulVec(a.m, b.t), a.t) });
 
 /** p ↦ pivot + offset + R·S·(p − pivot). */
-function aboutPivot(pivot, rotation, offset = [0, 0, 0], factors = [1, 1, 1]) {
-  const m = mulMat3(eulerZYX(rotation), [factors[0], 0, 0, 0, factors[1], 0, 0, 0, factors[2]]);
+function aboutPivot(pivot, rotationMatrix, offset = [0, 0, 0], factors = [1, 1, 1]) {
+  const m = mulMat3(rotationMatrix, [factors[0], 0, 0, 0, factors[1], 0, 0, 0, factors[2]]);
   return { m, t: sub(add(pivot, offset), mulVec(m, pivot)) };
 }
 
@@ -177,8 +178,13 @@ function groupTransforms(index, pose) {
     if (cache.has(uuid)) return cache.get(uuid);
     const group = index.groups.get(uuid);
     const delta = pose.get(uuid);
-    const rotation = delta ? add(group.rotation, delta.rotation) : group.rotation;
-    const world = compose(transformOf(group.parent), aboutPivot(group.origin, rotation, delta?.position, delta?.scale));
+    const parent = transformOf(group.parent);
+    const parentRotation = parent.rotation ?? IDENTITY.m;
+    const rotation = eulerZYX(delta ? add(group.rotation, delta.rotation) : group.rotation);
+    // BoneAnimator.displayRotation cancels only the parent's rotation, keeping its effect on the pivot and scale.
+    const local = delta?.rotationGlobal ? mulMat3(transpose(parentRotation), rotation) : rotation;
+    const world = compose(parent, aboutPivot(group.origin, local, delta?.position, delta?.scale));
+    world.rotation = delta?.rotationGlobal ? rotation : mulMat3(parentRotation, rotation);
     cache.set(uuid, world);
     return world;
   };
@@ -269,7 +275,20 @@ function meshLocalFaces(mesh) {
     .filter(({ keys }) => keys.length >= 3);
   const edgeUse = sorted.flatMap(({ keys }) => edgesOf(keys)).reduce((counts, edge) => counts.set(edge, (counts.get(edge) ?? 0) + 1), new Map());
   const open = [...edgeUse.values()].some(count => count !== 2);
-  return sorted.map(({ key, keys }) => ({ face: key, points: keys.map(lookup), thickness: Infinity, open }));
+  return sorted.flatMap(({ key, keys }) => {
+    const points = keys.map(lookup);
+    const surface = vertices => ({ face: key, points: vertices, thickness: Infinity, open });
+    if (points.length !== 4) return [surface(points)];
+    const [a, b, c, d] = points;
+    const normal = cross(sub(b, a), sub(c, a));
+    const edgeAD = sub(d, a);
+    const normalLength = length(normal);
+    // Keep a planar quad's full overlap area. Warped quads use Blockbench's sorted 0–2 diagonal.
+    if (normalLength && Math.abs(dot(normal, edgeAD)) <= 8 * Number.EPSILON * normalLength * length(edgeAD)) {
+      return [surface(points)];
+    }
+    return [surface([a, b, c]), surface([a, c, d])];
+  });
 }
 
 /** Every rendered element with its local faces and ancestor chain. */
@@ -296,7 +315,7 @@ function rescaleFactors(element) {
 /** One prepared element in world space for a pose, or undefined when it has no usable face. */
 function placeElement(prepared, transforms) {
   const { element, chain, localFaces } = prepared;
-  const own = aboutPivot(vec3(element.origin), vec3(element.rotation), [0, 0, 0], rescaleFactors(element));
+  const own = aboutPivot(vec3(element.origin), eulerZYX(vec3(element.rotation)), [0, 0, 0], rescaleFactors(element));
   const world = compose(transforms(chain[0] ?? null), own);
   const faces = localFaces.flatMap(local => {
     const points = local.points.map(point => apply(world, point));
@@ -306,7 +325,15 @@ function placeElement(prepared, transforms) {
     return [{ ...local, points, normal, box: boxOf(points), area: polygonArea3d(points) }];
   });
   if (faces.length === 0) return undefined;
-  return { element, chain, faces, box: boxOf(faces.flatMap(face => [face.box.min, face.box.max])) };
+  let faceCount = faces.length;
+  if (isMesh(element)) {
+    // Face counts and coverage refer to the source face, including both triangles of a warped quad.
+    const areas = new Map();
+    for (const face of faces) areas.set(face.face, (areas.get(face.face) ?? 0) + face.area);
+    for (const face of faces) face.area = areas.get(face.face);
+    faceCount = areas.size;
+  }
+  return { element, chain, faces, faceCount, box: boxOf(faces.flatMap(face => [face.box.min, face.box.max])) };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -410,10 +437,9 @@ function facePairConflicts(a, b, settings) {
     .flatMap(([x, y]) => (x.first ? faceConflict(x.face, y.face, settings) : faceConflict(y.face, x.face, settings)) ?? []);
 }
 
-/** Conflicts between different elements as `{a, b, faces}` records; `wanted` limits which pairs are tested. */
-function betweenConflicts(items, settings, wanted = () => true) {
+/** Conflicts between different elements as `{a, b, faces}` records. */
+function betweenConflicts(items, settings) {
   return touchingPairs(items, settings.near)
-    .filter(([a, b]) => wanted(a, b))
     .map(([a, b]) => ({ a, b, faces: facePairConflicts(a, b, settings) }))
     .filter(pair => pair.faces.length > 0);
 }
@@ -425,7 +451,9 @@ function selfConflicts(item, settings, notes) {
     notes.add(`Mesh "${item.element.name}" has ${item.faces.length} faces; its own doubled faces were not checked (limit ${MAX_SELF_CHECK_FACES}).`);
     return [];
   }
-  return touchingPairs(item.faces, settings.near).flatMap(([faceA, faceB]) => faceConflict(faceA, faceB, settings, false) ?? []);
+  return touchingPairs(item.faces, settings.near)
+    .filter(([a, b]) => a.face !== b.face)
+    .flatMap(([faceA, faceB]) => faceConflict(faceA, faceB, settings, false) ?? []);
 }
 
 /** Every conflict of the rest pose: between elements, and doubled faces inside each mesh. */
@@ -454,7 +482,7 @@ const catmullRom = (p0, p1, p2, p3, t) =>
   0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
 
 /** One channel's value at `time`, or undefined when a keyframe holds a Molang expression. */
-function sampleChannel(keys, channel, time) {
+function sampleChannel(keys, channel, time, loop) {
   const fallback = CHANNEL_DEFAULTS[channel];
   const sorted = keys
     .toSorted((a, b) => a.time - b.time)
@@ -481,8 +509,10 @@ function sampleChannel(keys, channel, time) {
   if (before.interpolation !== "catmullrom" && after.interpolation !== "catmullrom") {
     return [0, 1, 2].map(axis => before.post[axis] + (after.pre[axis] - before.post[axis]) * t);
   }
-  const p0 = sorted[nextIndex - 2]?.post ?? before.post;
-  const p3 = sorted[nextIndex + 1]?.pre ?? after.pre;
+  // BoneAnimator.interpolate wraps the outer controls across the loop's repeated endpoints.
+  const wrap = loop === "loop" && sorted.length >= 3;
+  const p0 = sorted[nextIndex - 2]?.post ?? (wrap ? sorted.at(-2).post : before.post);
+  const p3 = sorted[nextIndex + 1]?.pre ?? (wrap ? sorted[1].pre : after.pre);
   return [0, 1, 2].map(axis => catmullRom(p0[axis], before.post[axis], after.pre[axis], p3[axis], t));
 }
 
@@ -495,11 +525,13 @@ function samplePose(animation, time, notes) {
       const keys = animator.keyframes.filter(key => key.channel === channel);
       const label = `${animation.name} / ${animator.name ?? bone} / ${channel}`;
       if (keys.some(key => key.interpolation === "bezier")) notes.add(`Bezier keys sampled linearly: ${label}`);
-      const value = sampleChannel(keys, channel, time);
+      const value = sampleChannel(keys, channel, time, animation.loop);
       if (value === undefined) notes.add(`Molang channel skipped (left at rest): ${label}`);
       return value ?? CHANNEL_DEFAULTS[channel];
     });
-    return [bone, { rotation, position, scale: factors }];
+    const rotationGlobal = animator.rotation_global === true;
+    if (rotationGlobal) notes.add(`World-space rotation (rotation_global): ${animation.name} / ${animator.name ?? bone}`);
+    return [bone, { rotation, position, scale: factors, rotationGlobal }];
   }));
 }
 
@@ -530,32 +562,46 @@ const conflictKeys = pairs => new Set(pairs.flatMap(pair => pair.faces.map(face 
 /**
  * Conflicts that appear only in animated poses, merged per element pair and clip.
  *
- * Two elements keep their rest relationship when the same animated bones sit above both, so
- * only pairs with different animated ancestors are tested, and unanimated elements reuse
- * their rest placement.
+ * Only shared rigid transforms preserve distances, angles and areas. Shared scales can
+ * cross the absolute thresholds, so their descendants still need pair tests.
  */
 function poseConflicts(prepared, restItems, index, settings, restKeys, animations, notes) {
   const restByUuid = new Map(restItems.map(item => [item.element.uuid, item]));
-  const found = animations.flatMap(animation => {
-    const animated = new Set(boneAnimators(animation).map(([bone]) => bone));
+  return animations.flatMap(animation => {
+    const animators = boneAnimators(animation);
+    const animated = new Set(animators.map(([bone]) => bone));
+    const scaling = new Set(animators.flatMap(([bone, animator]) => animator.keyframes.some(key => key.channel === "scale") ? [bone] : []));
     const drivers = new Map(prepared.map(entry => [entry.element.uuid, entry.chain.filter(id => animated.has(id)).join("|")]));
     if (![...drivers.values()].some(driver => driver !== "")) return [];
-    const movesApart = (a, b) => drivers.get(a.element.uuid) !== drivers.get(b.element.uuid);
-    return poseTimes(animation, settings.maxPoseTimes, notes).flatMap(time => {
+    const movesApart = (a, b) => drivers.get(a.element.uuid) !== drivers.get(b.element.uuid) || a.chain.some(id => scaling.has(id));
+    const byPair = new Map();
+    for (const time of poseTimes(animation, settings.maxPoseTimes, notes)) {
+      const sampledTime = round(time, 5);
       const transforms = groupTransforms(index, samplePose(animation, time, notes));
       const items = prepared.flatMap(entry => (drivers.get(entry.element.uuid) === "" ? restByUuid.get(entry.element.uuid) : placeElement(entry, transforms)) ?? []);
-      return betweenConflicts(items, settings, movesApart)
-        .map(pair => ({ ...pair, faces: pair.faces.filter(face => !restKeys.has(conflictKey(pair, face))) }))
-        .filter(pair => pair.faces.length > 0)
-        .map(pair => ({ pair, clip: animation.name, time }));
-    });
+      for (let [a, b] of touchingPairs(items, settings.near)) {
+        if (!movesApart(a, b)) continue;
+        // The sweep order can change while animating. Keep face labels and coverage aligned.
+        if (a.element.uuid > b.element.uuid) [a, b] = [b, a];
+        const faces = facePairConflicts(a, b, settings).filter(face => !restKeys.has(conflictKey({ a, b }, face)));
+        if (!faces.length) continue;
+        const key = `${a.element.uuid}|${b.element.uuid}`;
+        const sample = describePair(index, { a, b, faces });
+        const entry = byPair.get(key) ?? { ...sample, clip: animation.name, times: [], faces: new Map() };
+        entry.times.push(sampledTime);
+        // Report peak simultaneous overlap. Only combine times for identical sampled regions.
+        entry.area = Math.max(entry.area, sample.area);
+        if (sample.kind === "coplanar") entry.kind = sample.kind;
+        for (const face of sample.faces) {
+          const id = JSON.stringify(face);
+          if (!entry.faces.has(id)) entry.faces.set(id, { ...face, times: [] });
+          entry.faces.get(id).times.push(sampledTime);
+        }
+        byPair.set(key, entry);
+      }
+    }
+    return [...byPair.values()].map(entry => ({ ...entry, faces: [...entry.faces.values()] }));
   });
-  const merged = found.reduce((byPair, { pair, clip, time }) => {
-    const key = `${[pair.a.element.uuid, pair.b.element.uuid].toSorted().join("|")}|${clip}`;
-    const entry = byPair.get(key) ?? { pair, clip, times: [] };
-    return byPair.set(key, { ...entry, times: [...entry.times, round(time, 5)] });
-  }, new Map());
-  return [...merged.values()];
 }
 
 // ---------------------------------------------------------------------------------------
@@ -573,7 +619,7 @@ function describeElement(index, item) {
   const { element, chain, box } = item;
   const shape = isCube(element)
     ? { from: vec3(element.from), to: vec3(element.to), inflate: Number(element.inflate ?? 0), box_uv: element.box_uv === true }
-    : { face_count: item.faces.length };
+    : { face_count: item.faceCount };
   const rotated = [vec3(element.rotation), ...chain.map(id => index.groups.get(id).rotation)].some(rotation => rotation.some(angle => angle !== 0));
   return {
     uuid: element.uuid,
@@ -591,11 +637,11 @@ function describeElement(index, item) {
 function describePair(index, pair) {
   const { a, b, faces } = pair;
   const sameBox = [0, 1, 2].every(axis => Math.abs(a.box.min[axis] - b.box.min[axis]) < 1e-6 && Math.abs(a.box.max[axis] - b.box.max[axis]) < 1e-6);
-  const sameGeometry = sameBox && a.faces.length === b.faces.length && a.faces.every(face => b.faces.some(other =>
+  const sameGeometry = sameBox && isCube(a.element) && isCube(b.element) && a.faces.length === b.faces.length && a.faces.every(face => b.faces.some(other =>
     face.points.length === other.points.length && face.points.every(point => other.points.some(match => length(sub(point, match)) < 1e-6))));
   return {
     kind: faces.some(face => face.kind === "coplanar") ? "coplanar" : "near",
-    duplicate: a !== b && sameGeometry && isCube(a.element) && isCube(b.element),
+    duplicate: a !== b && sameGeometry,
     same_element: a === b,
     area: roundSig(faces.reduce((sum, face) => sum + face.area, 0)),
     a: describeElement(index, a),
@@ -682,9 +728,7 @@ function main() {
   if (wantsPoses && hasArmature) notes.add("Armature bones are not posed: skinned meshes were checked in the rest pose only.");
   if (wantsPoses && legacy) notes.add("Animated poses were not checked: keyframe signs differ before format 5.0. Convert the file first (bbmodel_convert_legacy, or open and save it in Blockbench 5).");
   const posed = wantsPoses && !legacy
-    ? poseConflicts(prepared, items, index, settings, conflictKeys(rest), animations, notes)
-      .map(({ pair, clip, times }) => ({ clip, times, ...describePair(index, pair) }))
-      .toSorted(byKindThenArea)
+    ? poseConflicts(prepared, items, index, settings, conflictKeys(rest), animations, notes).toSorted(byKindThenArea)
     : [];
 
   const rendered = new Set(items.map(item => item.element.uuid));
@@ -696,7 +740,7 @@ function main() {
     settings: { epsilon: roundSig(settings.epsilon), near: roundSig(settings.near), min_area: roundSig(settings.minArea), back_faces_checked: settings.doubleSided },
     counts: {
       elements_checked: items.length,
-      faces_checked: items.reduce((sum, item) => sum + item.faces.length, 0),
+      faces_checked: items.reduce((sum, item) => sum + item.faceCount, 0),
       elements_skipped_hidden: (doc.elements ?? []).filter(element => (isCube(element) || isMesh(element)) && !rendered.has(element.uuid)).length,
       coplanar_pairs: pairs.filter(pair => pair.kind === "coplanar").length,
       near_pairs: pairs.filter(pair => pair.kind === "near").length,

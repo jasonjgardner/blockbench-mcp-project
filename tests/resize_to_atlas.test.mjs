@@ -50,6 +50,15 @@ test("out-of-bounds crops add transparent padding and fractional boxes share no 
   expect(resize(source, 2, 1, "--sample", "average")).toEqual([20, 0, 0, 255, 70, 0, 0, 255]);
 });
 
+test("explains the conversion step for JPEG and WebP inputs, even with a .png suffix", () => {
+  const source = join(workspace, "generated.png");
+  for (const signature of [Buffer.from([255, 216, 255]), Buffer.from("RIFF....WEBP")]) {
+    writeFileSync(source, signature);
+    expect(() => resize(source, 1, 1)).toThrow("magick input.webp PNG32:input.png");
+    expect(existsSync(source + ".out.png")).toBe(false);
+  }
+});
+
 test("rejects malformed options before writing an atlas", () => {
   const source = fixture("invalid", 1, 1, () => [1, 2, 3, 4]);
   expect(() => resize(source, 0, 2)).toThrow("positive integers");

@@ -43,9 +43,10 @@ Seamless tiling materials authored as world-space projections survive modifiers 
 
 ## Deliverable
 
-Copy both assets into `render/`:
+Copy all three assets into `render/`.
 
 - [`assets/render_worker.py`](../assets/render_worker.py): sets the GPU, PNG output `frames/frame_####.png`, skip-existing and placeholders. Several workers share one frame range without coordination, and a rerun resumes.
+- [`assets/check_frames.mjs`](../assets/check_frames.mjs) checks the full frame range with Node.js. Keep `node` on `PATH` and install `pngjs` beside this script or in an ancestor directory. From the deliverable root, run `npm install --prefix ./render --no-save --no-package-lock --ignore-scripts pngjs@7.0.0`.
 - [`assets/render.cmd`](../assets/render.cmd): replace every `{{…}}` placeholder, then confirm none remain.
 
 | Placeholder | Value |
@@ -58,7 +59,9 @@ Copy both assets into `render/`:
 | `{{GPU_COUNT}}` | number of GPUs from `--list-devices`; `1` when the backend is null (CPU) |
 | `{{SAMPLES}}` | empty to keep the scene's samples |
 
-`render.cmd` starts one minimized Blender per GPU (`start ... worker N`), waits for every worker's `logs/gpuN.done`, deletes 0-byte placeholders left by a crashed worker, re-renders every missing frame in the range once on GPU 0, then encodes exactly the range as H.264 MP4 (CRF 17, yuv420p, padded to even dimensions, faststart). Frames already on disk are never re-rendered, so after changing the scene, empty `frames/` first. `render.cmd encode` re-encodes only. `set RENDER_GPUS=1` limits it to the first GPU. A render in progress on a GPU that also drives the display can make the desktop sluggish; say so in the report.
+`render.cmd` preserves valid frames, deletes empty placeholders and renames damaged PNGs with a `.damaged-<id>` suffix before starting one minimized Blender per GPU. After every worker writes its own `logs/gpuN.done`, the script checks the range again and retries any gaps once on GPU 0. It encodes a complete range as H.264 MP4 (CRF 17, yuv420p, padded to even dimensions, faststart). `render.cmd encode` checks the same range without modifying frames or starting Blender. It stops if any PNG is missing or damaged.
+
+After changing the scene, empty `frames/` first. `set RENDER_GPUS=1` limits rendering to the first GPU. A render on a GPU that also drives the display can make the desktop sluggish. Mention that in the report.
 
 On macOS or Linux write `render.sh` with the same steps (`&` per worker, `wait`, then ffmpeg).
 

@@ -23,6 +23,28 @@ function run(input, name, ...options) {
   return { data: [...data], width, height, report: result.stdout.toString().trim() };
 }
 
+test("16-bit TGA preserves full blue, origins, RLE packets and optional one-bit alpha", () => {
+  const input = join(workspace, "sample.tga");
+  const header = Buffer.alloc(18);
+  header[2] = 2;
+  header[12] = header[14] = 1;
+  header[16] = 16;
+  writeFileSync(input, Buffer.concat([header, Buffer.from([31, 0])]));
+  expect(run(input, "blue.png").data).toEqual([0, 0, 255, 255]);
+
+  header[2] = 10;
+  header[12] = header[14] = 2;
+  header[17] = 0x11; // Bottom right, one alpha bit. Repeated blue, then raw green and red.
+  writeFileSync(input, Buffer.concat([header, Buffer.from([0x81, 31, 128, 1, 0xe0, 3, 0, 0xfc])]));
+  expect(run(input, "rle.png").data).toEqual([
+    255, 0, 0, 255, 0, 255, 0, 0,
+    0, 0, 255, 255, 0, 0, 255, 255,
+  ]);
+  writeFileSync(input, Buffer.concat([header, Buffer.from([0x84, 31, 0])]));
+  expect(() => run(input, "bad.png")).toThrow("packet length");
+  expect(existsSync(join(workspace, "bad.png"))).toBe(false);
+});
+
 test("tints each frame before tiling and preserves the input's alpha", () => {
   const input = fixture("strip.png", 1, [[201, 128, 77, 0], [255, 255, 255, 173]]);
   const result = run(input, "tinted.png", "--color", "#8040FF", "--tile", "2x3");

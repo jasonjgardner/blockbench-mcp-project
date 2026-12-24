@@ -217,3 +217,76 @@ test("a missing file fails with exit code 1", () => {
   expect(result.exitCode).toBe(1);
   expect(result.stderr.toString()).toContain("find_coplanar_faces:");
 });
+
+test("a warped quad only overlaps the cube under its horizontal triangle", () => {
+  const quad = {
+    type: "mesh", uuid: "quad", name: "quad",
+    vertices: { a: [0, 0, 0], b: [1, 0, 0], c: [1, 0, 1], d: [0, 1, 1] },
+    faces: { slope: { vertices: ["a", "b", "c", "d"] } },
+  };
+  const report = detect("warped", model([
+    quad,
+    cube("below", [0, -1, 0.75], [0.25, 0, 1]),
+    cube("touching", [0.75, -1, 0], [1, 0, 0.25]),
+  ]));
+  expect(report.conflicts).toHaveLength(1);
+  expect(report.conflicts[0]).toMatchObject({ a: { face_count: 1 }, b: { name: "touching" } });
+  expect(report.conflicts[0].faces[0]).toMatchObject({ a_face: "slope", b_face: "up", area: 0.0625 });
+});
+
+test("world rotation cancels the parent's orientation while following its transformed pivot", () => {
+  const bone = { rotation_global: true, keyframes: [{ channel: "rotation", time: 0, data_points: [{ z: -90 }] }] };
+  const doc = model([post, cube("rail", [-5, 1, 0], [-4, 12, 1])], {
+    groups: { parent: { rotation: [0, 0, 90], children: [] }, child: { origin: [1, 0, 0], children: ["rail"] } },
+    animations: [{ name: "aim", animators: { child: bone } }],
+  });
+  doc.outliner = [{ uuid: "parent", children: [{ uuid: "child", children: ["rail"] }] }, "post"];
+  const report = detect("global", doc, ["--poses"]);
+  expect(report.conflicts).toEqual([]);
+  expect(report.pose_conflicts[0].faces[0].region).toEqual({ min: [1, 6, 0], max: [2, 7, 0] });
+  expect(report.notes.join(" ")).toContain("rotation_global");
+  bone.rotation_global = false;
+  expect(detect("local", doc, ["--poses"]).pose_conflicts).toEqual([]);
+});
+
+test("shared animated scale can bring faces within the absolute gap tolerance", () => {
+  const plate = (name, x) => cube(name, [x, 0, 0], [x, 32, 1]);
+  const doc = model([plate("a", 0), plate("b", 0.1)], {
+    groups: { frame: { children: ["a", "b"] } },
+    animations: [{ name: "shrink", animators: { frame: { keyframes: [{ channel: "scale", time: 0, data_points: [{ x: 0.1 }] }] } } }],
+  });
+  const report = detect("shared-scale", doc, ["--poses"]);
+  expect(report.conflicts).toEqual([]);
+  expect(report.pose_conflicts[0].faces[0]).toMatchObject({ kind: "near", gap: 0.01 });
+});
+
+test("pose-only conflicts keep each sampled face, region and time", () => {
+  const keyframes = [-0.5, 0.5].map((z, time) => ({ channel: "position", time, data_points: [{ z }] }));
+  const doc = model([post, cube("rail", [1, 6, 0.5], [12, 7, 1.5])], {
+    groups: { slide: { children: ["rail"] } },
+    animations: [{ name: "slide", length: 1, animators: { slide: { keyframes } } }],
+  });
+  const { pose_conflicts } = detect("two-faces", doc, ["--poses"]);
+  expect(pose_conflicts).toHaveLength(1);
+  expect(pose_conflicts[0].times).toEqual([0, 1]);
+  expect(pose_conflicts[0].area).toBe(1);
+  expect(pose_conflicts[0].faces).toMatchObject([
+    { a_face: "north", b_face: "north", times: [0], region: { min: [1, 6, 0], max: [2, 7, 0] } },
+    { a_face: "south", b_face: "south", times: [1], region: { min: [1, 6, 2], max: [2, 7, 2] } },
+  ]);
+});
+
+test("Catmull-Rom wraps both boundary tangents only on a looping clip", () => {
+  const keyframes = [
+    ...[0, 1, 0].map((z, time) => ({ channel: "position", time, interpolation: "catmullrom", data_points: [{ z }] })),
+    ...[0.5, 1.5].map(time => ({ channel: "scale", time, data_points: [{ x: 1 }] })),
+  ];
+  const doc = model([post, cube("rail", [1, 6, -0.5], [12, 7, 0.5])], {
+    groups: { slide: { children: ["rail"] } },
+    animations: ["once", "loop"].map(loop => ({ name: loop, length: 2, loop, animators: { slide: { keyframes } } })),
+  });
+  const { pose_conflicts } = detect("curve", doc, ["--poses"]);
+  expect(pose_conflicts).toHaveLength(1);
+  expect(pose_conflicts[0]).toMatchObject({ clip: "loop", times: [0.5, 1.5] });
+  expect(pose_conflicts[0].faces[0].times).toEqual([0.5, 1.5]);
+});

@@ -27,7 +27,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { PNG } from "pngjs";
-import { compute, init, texture } from "vgpu/node";
+import { guardOutputs } from "./surface_detail.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const OPERATORS = { sobel: 0, prewitt: 1, scharr: 2 };
@@ -638,6 +638,23 @@ const { width, height, rgba } = readPng(albedoPath);
 const outDir = resolve(opts.out ?? dirname(albedoPath));
 const materialFolder = opts["material-folder"] ? resolve(opts["material-folder"]) : null;
 const name = opts.name ?? basename(albedoPath, extname(albedoPath));
+const heightPath = opts["no-height"] ? null : join(outDir, `${name}_height.png`);
+const normalPath = join(outDir, `${name}_normal.png`);
+const merPath = opts["no-mer"] ? null : join(outDir, `${name}_mer.png`);
+const materialPath = label => join(materialFolder, `${label}.png`);
+const colorPath = materialFolder && materialPath("albedo");
+const copyColor = colorPath && colorPath !== albedoPath;
+const channels = materialFolder && merPath ? ["metallic", "emissive", "roughness"].map(materialPath) : [];
+// Check the complete write set before creating folders, starting the GPU or changing any files.
+const outputs = [heightPath, normalPath, merPath].filter(Boolean);
+if (copyColor) outputs.push(colorPath);
+if (materialFolder) outputs.push(materialPath("height"), materialPath("normal"), ...channels);
+try {
+  guardOutputs(outputs, [albedoPath, opts["height-file"]]);
+} catch (error) {
+  fail(error.message);
+}
+const { compute, init, texture } = await import("vgpu/node");
 mkdirSync(outDir, { recursive: true });
 
 const alpha = Uint8Array.from({ length: width * height }, (_, i) => rgba[i * 4 + 3]);
@@ -671,50 +688,32 @@ try {
   if (black !== 0 || white !== 1 || gamma !== 1) field = applyLevels(field, black, white, gamma);
 
   const heightRgba = grayToRgba(field, alpha);
-  const heightPath = join(outDir, `${name}_height.png`);
-  if (!opts["no-height"]) writePng(heightPath, width, height, grayToRgba(field));
+  if (heightPath) writePng(heightPath, width, height, grayToRgba(field));
 
   const normalRgba = await normalFromHeightGpu(gpu, heightRgba, width, height);
-  const normalPath = join(outDir, `${name}_normal.png`);
   writePng(normalPath, width, height, normalRgba);
   if (materialFolder) {
-    const { statSync } = await import("node:fs");
-    const input = statSync(albedoPath);
-    const labels = ["albedo", "height", "normal", ...(!opts["no-mer"] ? ["metallic", "emissive", "roughness"] : [])];
-    for (const label of labels) {
-      const destination = join(materialFolder, `${label}.png`);
-      if (label === "albedo" && destination === albedoPath) continue;
-      const existing = statSync(destination, { throwIfNoEntry: false });
-      if (existing && existing.dev === input.dev && existing.ino === input.ino) {
-        fail(`Material output would overwrite the input albedo: ${destination}`);
-      }
-    }
     mkdirSync(materialFolder, { recursive: true });
-    const colorPath = join(materialFolder, "albedo.png");
-    if (colorPath !== albedoPath) writePng(colorPath, width, height, rgba);
-    writePng(join(materialFolder, "height.png"), width, height, grayToRgba(field));
-    writePng(join(materialFolder, "normal.png"), width, height, normalRgba);
+    if (copyColor) writePng(colorPath, width, height, rgba);
+    writePng(materialPath("height"), width, height, grayToRgba(field));
+    writePng(materialPath("normal"), width, height, normalRgba);
   }
 
-  let merPath = null;
   let merReport = null;
-  if (!opts["no-mer"]) {
+  if (merPath) {
     const threshold = clamp(num(opts["alpha-threshold"], 8), 0, 255);
     const uniforms = [uniformChannel(opts.metal, "metal"), uniformChannel(opts.emissive, "emissive"), uniformChannel(opts.roughness, "roughness")];
     const palette = parsePalette(opts.palette);
     const inferred = await merFromMapsGpu(gpu, rgba, heightRgba, normalRgba, width, height);
     const { bytes: merRgba, overridden } = applyMerOverrides(inferred, rgba, alpha, threshold, uniforms, palette);
-    merPath = join(outDir, `${name}_mer.png`);
     writePng(merPath, width, height, merRgba);
-    if (materialFolder) {
-      // Split the final packed bytes so palette and uniform overrides carry through.
-      for (const [channel, label] of ["metallic", "emissive", "roughness"].entries()) {
-        const data = Buffer.alloc(width * height);
-        for (let i = 0; i < data.length; i++) data[i] = merRgba[4 * i + channel];
-        writeFileSync(join(materialFolder, `${label}.png`), PNG.sync.write(
-          { width, height, data }, { inputColorType: 0, colorType: 0, inputHasAlpha: false },
-        ));
-      }
+    // Split the final packed bytes so palette and uniform overrides carry through.
+    for (const [channel, path] of channels.entries()) {
+      const data = Buffer.alloc(width * height);
+      for (let i = 0; i < data.length; i++) data[i] = merRgba[4 * i + channel];
+      writeFileSync(path, PNG.sync.write(
+        { width, height, data }, { inputColorType: 0, colorType: 0, inputHasAlpha: false },
+      ));
     }
     merReport = {
       ...merStats(merRgba, alpha, threshold),
@@ -732,7 +731,7 @@ try {
         adapter: gpu.adapter,
         heightSource: source,
         depth: depthInfo,
-        height: opts["no-height"] ? null : heightPath,
+        height: heightPath,
         normal: normalPath,
         mer: merPath,
         materialFolder,

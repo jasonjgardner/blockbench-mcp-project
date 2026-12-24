@@ -34,6 +34,8 @@ node scripts/vanilla_texture.mjs fetch entity/pig/pig --out <dir>               
 node scripts/vanilla_texture.mjs search zombie --tree --out <dir>               # entities/UI: one GitHub API call, cached
 ```
 
+Use a private `--out` directory that untrusted processes cannot modify during a run. A process with write access could swap a parent directory after its path has been checked.
+
 It prints and saves `<out>/vanilla_manifest.json`. Use these fields:
 - `requests[].faces`: Blockbench face → atlas key.
 - `requests[].atlas_keys[key].path`: the file for each key.

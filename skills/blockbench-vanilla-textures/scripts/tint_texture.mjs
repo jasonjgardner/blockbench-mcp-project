@@ -11,9 +11,44 @@ const usage = `Usage: node tint_texture.mjs <input> <output.png|output.tga> [opt
   --overlay             Treat alpha as a tint mask and make the result opaque.
   --tile 4x3            Repeat the image four columns wide and three rows tall.`;
 
+// Decode BGR555 ourselves because tga-js loses the low five blue bits on 16-bit input.
+function readTrueColor16(bytes) {
+  const width = bytes.readUInt16LE(12), height = bytes.readUInt16LE(14);
+  const descriptor = bytes[17], rle = bytes[2] === 10;
+  const pixels = width * height;
+  let offset = 18 + bytes[0]; // Skip the optional image ID.
+  if (bytes[1] || (descriptor & 0xc0) || (descriptor & 15) > 1) throw new Error("Unsupported 16-bit TGA layout");
+  const minimum = rle ? Math.ceil(pixels / 128) * 3 : pixels * 2;
+  if (!pixels || pixels > 89_478_485 || offset + minimum > bytes.length) throw new Error("Invalid 16-bit TGA dimensions or data");
+  const data = Buffer.alloc(pixels * 4);
+  const expand = value => ((value & 31) << 3) | ((value & 31) >> 2);
+  for (let i = 0; i < pixels;) {
+    const packet = rle ? bytes.readUInt8(offset++) : 0;
+    const count = (packet & 127) + 1;
+    if (i + count > pixels) throw new Error("Invalid TGA packet length");
+    let color;
+    for (let j = 0; j < count; j++, i++) {
+      if (j === 0 || !(packet & 128)) {
+        color = bytes.readUInt16LE(offset);
+        offset += 2;
+      }
+      const col = i % width, row = Math.floor(i / width);
+      const x = descriptor & 16 ? width - 1 - col : col;
+      const y = descriptor & 32 ? row : height - 1 - row;
+      const dest = 4 * (y * width + x);
+      data[dest] = expand(color >> 10);
+      data[dest + 1] = expand(color >> 5);
+      data[dest + 2] = expand(color);
+      data[dest + 3] = (descriptor & 1) && !(color & 0x8000) ? 0 : 255;
+    }
+  }
+  return { width, height, data };
+}
+
 async function readImage(path) {
   const bytes = readFileSync(path);
   if (extname(path).toLowerCase() !== ".tga") return PNG.sync.read(bytes);
+  if (bytes[16] === 16 && (bytes[2] === 2 || bytes[2] === 10)) return readTrueColor16(bytes);
   const { default: TGA } = await import("tga-js").catch(error => {
     if (error.code === "ERR_MODULE_NOT_FOUND") throw new Error("TGA input requires npm install tga-js");
     throw error;

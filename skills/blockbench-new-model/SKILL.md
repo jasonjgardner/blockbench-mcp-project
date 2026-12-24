@@ -63,7 +63,7 @@ Follow [Blender handoff](references/blender-handoff.md): import, run the fix pas
 
 ## 6. Render deliverable
 
-Copy [render_worker.py](assets/render_worker.py) and [render.cmd](assets/render.cmd) into `render/`, fill the placeholders, and confirm none remain. Render the verification stills, look at them, fix what they show, and time one full-quality frame. Do not start the full render unless the user asks.
+Copy [render_worker.py](assets/render_worker.py), [check_frames.mjs](assets/check_frames.mjs) and [render.cmd](assets/render.cmd) into `render/`. Install `pngjs` for the frame checker as described in the [Blender handoff](references/blender-handoff.md#deliverable). Fill the placeholders and confirm none remain. Render the verification stills, look at them, fix what they show, and time one full-quality frame. Do not start the full render unless the user asks.
 
 ## 7. Report
 

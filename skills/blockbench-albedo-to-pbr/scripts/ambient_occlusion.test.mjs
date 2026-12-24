@@ -70,7 +70,9 @@ function model(name, { up = { uv: [0, 0, 16, 16], texture: 0 }, floorOverride = 
 }
 
 /** A wall standing on the floor's +X edge: x 12..16, full depth, 8 tall. */
-const wall = { uuid: "wall", name: "wall", type: "cube", from: [12, 1, 0], to: [16, 9, 16], origin: [0, 0, 0], faces: noFaces };
+// Blockbench draws an untextured face (false) but removes a disabled face (null).
+const solidFaces = Object.fromEntries(Object.keys(noFaces).map(name => [name, { texture: false }]));
+const wall = { uuid: "wall", name: "wall", type: "cube", from: [12, 1, 0], to: [16, 9, 16], origin: [0, 0, 0], faces: solidFaces };
 
 /** Bake the model at one sample per texel and return gray levels at the points. */
 function bake(file, points, ...extra) {
@@ -126,6 +128,24 @@ test("bake shades the floor toward a wall and marks the covered strip as buried"
   expect(report.buriedPct).toBeGreaterThan(0.2);
 });
 
+test("a cube with every face disabled casts no shadow", () => {
+  const { report, levels } = bake(model("disabled", { elements: [{ ...wall, faces: noFaces }] }), [[11, 8], [14, 8]]);
+  expect(report.cubes).toBe(1);
+  expect(levels).toEqual([255, 255]);
+});
+
+test("Java rescale moves both the occluder and receiver relative to their own pivots", () => {
+  const rotated = { origin: [8, 1, 8], rotation: [0, 45, 0] };
+  const sample = (name, floorOverride, obstruction, point) =>
+    bake(model(name, { format: "java_block", floorOverride, elements: [obstruction] }), [point]).levels[0];
+  // At z=6.5 the rotated wall's west edge moves from x≈12.16 to x=14.
+  expect(sample("wall-plain", {}, { ...wall, ...rotated }, [13, 6])).toBe(0);
+  expect(sample("wall-rescale", {}, { ...wall, ...rotated, rescale: true }, [13, 6])).toBeGreaterThan(0);
+  // The rotated floor sample moves from x≈11.54 to x=13 under the unrotated wall.
+  expect(sample("floor-plain", rotated, wall, [10, 10])).toBeGreaterThan(0);
+  expect(sample("floor-rescale", { ...rotated, rescale: true }, wall, [10, 10])).toBe(0);
+});
+
 test("bake follows flipped and rotated face UVs", () => {
   const flipped = bake(model("flipped", { up: { uv: [16, 0, 0, 16], texture: 0 }, elements: [wall] }), [[1, 8], [14, 8]]).levels;
   expect(flipped[0]).toBe(0);
@@ -154,7 +174,7 @@ test("bake skips hidden and excluded elements and can add a ground", () => {
   const excluded = bake(model("excluded", { elements: [wall] }), [[11, 8], [14, 8]], "--exclude", "wall").levels;
   expect(excluded).toEqual([255, 255]);
 
-  const leg = { uuid: "leg", name: "leg", type: "cube", from: [7, 0, 7], to: [9, 4, 9], origin: [0, 0, 0], faces: noFaces };
+  const leg = { uuid: "leg", name: "leg", type: "cube", from: [7, 0, 7], to: [9, 4, 9], origin: [0, 0, 0], faces: solidFaces };
   const table = { from: [0, 4, 0], to: [16, 5, 16], faces: { ...noFaces, down: { uv: [0, 0, 16, 16], texture: 0 } } };
   const lifted = model("lifted", { floorOverride: table, elements: [leg] });
   const reach = ["--distance", "16", "--falloff", "0"];
